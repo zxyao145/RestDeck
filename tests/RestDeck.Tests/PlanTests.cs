@@ -257,15 +257,31 @@ public class PlanTests
     }
 
     [Theory]
-    [InlineData("p1", true)]    // a copy-pasted plan block: two plans would share one retention scope
-    [InlineData("p1,x", false)] // restic splits --tag values on commas
+    [InlineData("p1", true)]    // a copy-pasted plan block: both plans write the same scope tag
+    [InlineData("p1,x", false)] // restic stores --tag "restdeck-plan=p1,x" as [restdeck-plan=p1, x]
+    [InlineData("p1 ", false)]  // restic trims "restdeck-plan=p1 " to restdeck-plan=p1
     [InlineData("p 1", false)]
-    [InlineData("", false)]
-    [InlineData(null, false)]   // a plan block without "id" in config.json loads with a null id; its card passes that null
-    public async Task Unsafe_plan_id_backs_up_but_skips_the_forget(string? id, bool duplicate)
+    public async Task Aliasing_plan_id_fails_before_any_restic_call(string id, bool duplicate)
     {
-        PlanConfig[] plans = duplicate ? [Plan(id!, "docs"), Plan(id!, "copy", paths: ["/copy"])] : [Plan(id!, "docs")];
+        PlanConfig[] plans = duplicate ? [Plan(id, "docs"), Plan(id, "copy", paths: ["/copy"])] : [Plan(id, "docs")];
         var (s, runner, _) = Create([R1], plans);
+
+        Assert.True(s.RunPlan(id));
+        await s.WhenIdle();
+
+        Assert.Empty(JobCalls(runner));
+        var t = s.Tasks.Value[0];
+        Assert.Equal(JobStatus.Failed, t.Status);
+        Assert.Contains("计划 docs 的 ID 无效或重复，请修改 config.json 后再执行", t.Logs);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(null)] // a plan block without "id" in config.json loads with a null id; its card passes that null
+    public async Task Unsafe_plan_id_backs_up_but_skips_the_forget(string? id)
+    {
+        // Its backup tag is "restdeck-plan=" alone, which no valid plan's forget selects.
+        var (s, runner, _) = Create([R1], [Plan(id!, "docs")]);
 
         Assert.True(s.RunPlan(id!));
         await s.WhenIdle();

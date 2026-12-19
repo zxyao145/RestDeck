@@ -192,12 +192,18 @@ public sealed partial class AppStore
     }
 
     /// <summary>
-    /// True when the plan's id can scope a forget to the plan's own snapshots. restic splits <c>--tag</c> values on commas,
-    /// and two plans with one id would share one retention scope. Generated ids always pass; a hand-edited config may not
-    /// (a plan without "id" loads with a null one).
+    /// True when the plan's scope tag could be another plan's: restic stores <c>--tag "restdeck-plan=p1,x"</c> as
+    /// <c>restdeck-plan=p1</c> and <c>x</c>, trims <c>"restdeck-plan=p1 "</c> to <c>restdeck-plan=p1</c>, and two plans
+    /// with one id write the same tag. Generated ids never alias; a hand-edited config may hold one that does.
     /// </summary>
-    bool IsForgetScopeSafe(PlanConfig plan) =>
-        !string.IsNullOrEmpty(plan.Id) && !plan.Id.Contains(',') && !plan.Id.Any(char.IsWhiteSpace) && _config.Plans.Count(p => p.Id == plan.Id) == 1;
+    bool AliasesAnotherPlan(PlanConfig plan) =>
+        !string.IsNullOrEmpty(plan.Id) && (plan.Id.Contains(',') || plan.Id.Any(char.IsWhiteSpace) || _config.Plans.Count(p => p.Id == plan.Id) > 1);
+
+    /// <summary>
+    /// True when the plan's id can scope a forget to the plan's own snapshots. A null or empty id (a plan without "id"
+    /// in config.json) cannot: its tag is <c>restdeck-plan=</c> alone, which no valid plan's tag equals.
+    /// </summary>
+    bool IsForgetScopeSafe(PlanConfig plan) => !string.IsNullOrEmpty(plan.Id) && !AliasesAnotherPlan(plan);
 
     static string UnsafeScopeMessage(PlanConfig plan) => $"计划 {plan.Name} 的 ID 无效或重复，已跳过保留策略清理";
 
@@ -233,6 +239,11 @@ public sealed partial class AppStore
         if (TagError(plan.Tags) is { } reserved) // and tags it rejects, which would put this plan under another plan's policy
         {
             run.Log(reserved);
+            return JobStatus.Failed;
+        }
+        if (AliasesAnotherPlan(plan)) // even the backup would write another plan's scope tag
+        {
+            run.Log($"计划 {plan.Name} 的 ID 无效或重复，请修改 config.json 后再执行");
             return JobStatus.Failed;
         }
         var repo = _config.Repos.FirstOrDefault(r => r.Id == plan.Repo) ?? throw new InvalidOperationException(RepoMissing(plan.Repo));
