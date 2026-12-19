@@ -38,6 +38,7 @@ public static class StoreFactory
         var clock = new FakeScheduler();
         var store = new AppStore(configStore, runner) { Scheduler = clock.Schedule, ClipboardWriter = _ => { } };
         store.Start();
+        runner.Calls.Clear(); // Start refreshes every repo; tests see only the calls they trigger
         return (store, runner, configStore, clock);
     }
 }

@@ -30,7 +30,6 @@ public sealed class UiInteractionTests : IDisposable
         {
             HostConfiguring = host => host.Root.Clock = _clock,
         };
-        _store.Snapshots.Value = MockData.Snapshots(); // not loaded from restic yet
         _session = lifetime.Attach(new RestDeckApp { Store = _store });
         Frames(4);
     }
@@ -99,7 +98,7 @@ public sealed class UiInteractionTests : IDisposable
     [Fact]
     public void Clicking_a_recent_operation_row_opens_its_logs()
     {
-        Click(600, 611);  // third row: check / Integrity Check (Arc Table row click)
+        Click(600, 639);  // third row: check / Integrity Check (Arc Table row click); the stat cards now show loaded data, which moved the table down 28px
         Assert.Equal(ViewIds.Tasks, _store.CurrentView.Value);
         Assert.Equal("task-103", _store.SelectedTaskId.Value);
     }

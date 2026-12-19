@@ -18,7 +18,19 @@
                             <text class="font-mono text-sm font-semibold">@r.Name</text>
                             <Badge Variant="BadgeVariant.Outline" Class="@Ui.BadgeMono">@r.Type</Badge>
                         </div>
-                        @if (r.Locked)
+                        @if (r.Loading)
+                        {
+                            <Badge Variant="BadgeVariant.Secondary" Class="@Ui.BadgeSm">
+                                <text>加载中</text>
+                            </Badge>
+                        }
+                        else if (r.Error is not null)
+                        {
+                            <Badge Variant="BadgeVariant.Danger" Class="@Ui.BadgeSm">
+                                <text>不可用</text>
+                            </Badge>
+                        }
+                        else if (r.Locked)
                         {
                             <Badge Variant="BadgeVariant.Warning" Class="@Ui.BadgeSm">
                                 <Icon Document="@AppIcons.Lock" Class="size-3" />
@@ -36,20 +48,27 @@
 
                     <text class="truncate rounded-control border border-border-subtle bg-surface-muted px-2.5 py-1.5 font-mono text-[11px] text-secondary" title="@r.Uri">@r.Uri</text>
 
-                    <div class="grid grid-cols-3 gap-2 pt-1 text-xs tabular-nums">
-                        <div>
-                            <text class="@Ui.StatLabel">去重后体积</text>
-                            <text class="font-semibold">@Ui.Num(r.DedupSizeGB) GB <span class="font-normal text-success">(@Ui.Num(r.DedupRatio)%)</span></text>
+                    @if (r.Error is not null)
+                    {
+                        <text class="pt-1 text-xs text-danger">@r.Error</text>
+                    }
+                    else
+                    {
+                        <div class="grid grid-cols-3 gap-2 pt-1 text-xs tabular-nums">
+                            <div>
+                                <text class="@Ui.StatLabel">去重后体积</text>
+                                <text class="font-semibold">@Ui.Num(r.DedupSizeGB) GB <span class="font-normal text-success">(@Ui.Num(r.DedupRatio)%)</span></text>
+                            </div>
+                            <div>
+                                <text class="@Ui.StatLabel">加密与压缩</text>
+                                <text class="font-mono text-[11px]">AES-256 · @r.Compression</text>
+                            </div>
+                            <div>
+                                <text class="@Ui.StatLabel">上次校验</text>
+                                <text>@r.LastCheck</text>
+                            </div>
                         </div>
-                        <div>
-                            <text class="@Ui.StatLabel">加密与压缩</text>
-                            <text class="font-mono text-[11px]">AES-256 · @r.Compression</text>
-                        </div>
-                        <div>
-                            <text class="@Ui.StatLabel">上次校验</text>
-                            <text>@r.LastCheck</text>
-                        </div>
-                    </div>
+                    }
                 </div>
 
                 <div class="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5">

@@ -121,7 +121,7 @@ public sealed partial class AppStore
             "-", "-", string.Empty, new TaskStats(0, 0, 0, 0, "-", "-"), string.Empty, spec.PlanId);
         Reactive.Batch(() =>
         {
-            Tasks.Value = [task, .. Tasks.Peek()];
+            Tasks.Value = [task, .. Tasks.Peek().Take(FileConfigStore.MaxTasks - 1)];
             SelectedTaskId.Value = run.TaskId;
             ActiveJob.Value = new ActiveJob(run.TaskId, spec.Type, spec.PlanName, spec.RepoId, 0, string.Empty, string.Empty, Indeterminate: true);
         });
@@ -175,6 +175,7 @@ public sealed partial class AppStore
     {
         UpdateTask(run.TaskId, t => t with { Status = status, Duration = Fmt.Duration(_now() - run.StartedAt) });
         SaveTaskHistory();
+        _ = RefreshRepoAsync(spec.RepoId); // the job may have changed the repo; check results show in its card
         string head = $"{spec.Type} 任务 ({spec.PlanName})";
         switch (status)
         {

@@ -8,14 +8,14 @@ public class ResticJsonTests
     internal const string SummaryLine = """{"message_type":"summary","files_new":2,"files_changed":0,"files_unmodified":0,"dirs_new":9,"dirs_changed":0,"dirs_unmodified":0,"data_blobs":2,"tree_blobs":10,"data_added":4939,"data_added_packed":3835,"total_files_processed":2,"total_bytes_processed":12,"total_duration":0.740311208,"backup_start":"2026-12-18T23:08:46.268965-08:00","backup_end":"2026-12-18T23:08:47.009283-08:00","snapshot_id":"7cd18ce9a58dc801fba0663954304bf3ba5163574a5c06b3238767c6085890e9"}""";
     internal const string ErrorLine = """{"message_type":"error","error":{"message":"/src2/secret: open src2/secret: permission denied"},"during":"archival","item":"/src2/secret"}""";
     internal const string ExitLine = """{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}""";
-    const string SnapshotsJson = """[{"time":"2026-12-18T23:08:46.268965-08:00","tree":"288a","paths":["/Users/me/src"],"hostname":"h1","username":"me","tags":["restdeck-plan=plan-1","x"],"program_version":"restic 0.20.0","summary":{"files_new":2,"total_files_processed":2,"total_bytes_processed":12},"id":"7cd18ce9a58d","short_id":"7cd18ce9"},{"time":"2026-12-19T01:00:00-08:00","paths":["/Users/me/src"],"hostname":"h1","id":"aaaa","short_id":"aaaa1111"}]""";
+    internal const string SnapshotsJson = """[{"time":"2026-12-18T23:08:46.268965-08:00","tree":"288a","paths":["/Users/me/src"],"hostname":"h1","username":"me","tags":["restdeck-plan=plan-1","x"],"program_version":"restic 0.20.0","summary":{"files_new":2,"total_files_processed":2,"total_bytes_processed":12},"id":"7cd18ce9a58d","short_id":"7cd18ce9"},{"time":"2026-12-19T01:00:00-08:00","paths":["/Users/me/src"],"hostname":"h1","id":"aaaa","short_id":"aaaa1111"}]""";
     const string LsSrc = """
 {"time":"2026-12-18T23:08:46-08:00","paths":["/s/src"],"hostname":"h1","id":"7cd1","short_id":"7cd18ce9","message_type":"snapshot","struct_type":"snapshot"}
 {"name":"src","type":"dir","path":"/s/src","permissions":"drwxr-xr-x","mtime":"2026-12-18T23:08:42.637766159-08:00","message_type":"node","struct_type":"node"}
 {"name":"a.txt","type":"file","path":"/s/src/a.txt","size":6,"permissions":"-rw-r--r--","mtime":"2026-12-18T23:08:42.637824993-08:00","message_type":"node","struct_type":"node"}
 {"name":"sub","type":"dir","path":"/s/src/sub","permissions":"drwxr-xr-x","mtime":"2026-12-18T23:08:42.637904911-08:00","message_type":"node","struct_type":"node"}
 """;
-    const string StatsJson = """{"total_size":3343,"total_uncompressed_size":5323,"compression_ratio":1.59,"compression_progress":100,"compression_space_saving":37.19706932181101,"total_blob_count":12,"snapshots_count":1}""";
+    internal const string StatsJson = """{"total_size":3343,"total_uncompressed_size":5323,"compression_ratio":1.59,"compression_progress":100,"compression_space_saving":37.19706932181101,"total_blob_count":12,"snapshots_count":1}""";
 
     [Fact]
     public void Parses_status() =>

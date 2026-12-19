@@ -53,6 +53,7 @@ public sealed partial class AppStore
     readonly IResticRunner _runner;
     readonly Func<DateTimeOffset> _now;
     AppConfig _config = AppConfig.Empty(string.Empty);
+    bool _started;
 
     public AppStore(IConfigStore configStore, IResticRunner runner, Func<DateTimeOffset>? now = null)
     {
@@ -104,9 +105,11 @@ public sealed partial class AppStore
 
     // ---------------------------------------------------------------- startup, config & threading
 
-    /// <summary>Loads the config and task history into state. Call once, on the UI thread.</summary>
+    /// <summary>Loads the config and task history into state, then refreshes every repo. Call once, on the UI thread; later calls do nothing.</summary>
     public void Start()
     {
+        if (_started) return;
+        _started = true;
         var (config, warning) = _configStore.LoadConfig();
         _config = config;
         if (warning is not null) Toast(warning, ToastTone.Amber);
@@ -125,6 +128,7 @@ public sealed partial class AppStore
             RebuildRepos();
             RebuildPlans();
         });
+        _ = RefreshAllAsync();
     }
 
     /// <summary>Runs <paramref name="a"/> on the UI thread (inline when <see cref="UiPost"/> is not wired).</summary>
@@ -137,25 +141,38 @@ public sealed partial class AppStore
     /// <summary>Saves the changed config, then rebuilds the repo and plan state from it.</summary>
     internal void UpdateConfig(Func<AppConfig, AppConfig> change)
     {
+        if (!_started) throw new InvalidOperationException("AppStore.Start has not run.");
         var next = change(_config);
         _configStore.SaveConfig(next);
         _config = next;
+        IReadOnlyList<string> added = [];
         Reactive.Batch(() =>
         {
-            RebuildRepos();
+            added = RebuildRepos();
             RebuildPlans();
         });
+        foreach (string id in added) _ = RefreshRepoAsync(id);
     }
 
-    /// <summary>Repos whose backend is unchanged keep their current state (loaded stats, lock); others start out loading.</summary>
-    void RebuildRepos()
+    /// <summary>
+    /// Repos whose backend is unchanged keep their current state (loaded stats, lock); others start out loading.
+    /// Returns the ids that start out loading, which the caller refreshes.
+    /// </summary>
+    IReadOnlyList<string> RebuildRepos()
     {
         var current = Repos.Peek();
+        var fresh = new List<string>();
         Repos.Value = _config.Repos
-            .Select(c => current.FirstOrDefault(r => r.Id == c.Id && r.Type == c.Type && r.Uri == c.Uri)
-                ?? new Repository(c.Id, c.Id, $"{c.Id} ({c.Type})", c.Type, c.Uri, "AES-256 + Poly1305", "-",
-                    false, 0, 0, 0, 0, "从未校验", Loading: true))
+            .Select(c =>
+            {
+                var kept = current.FirstOrDefault(r => r.Id == c.Id && r.Type == c.Type && r.Uri == c.Uri);
+                if (kept is not null) return kept;
+                fresh.Add(c.Id);
+                return new Repository(c.Id, c.Id, $"{c.Id} ({c.Type})", c.Type, c.Uri, "AES-256 + Poly1305", "-",
+                    false, 0, 0, 0, 0, "从未校验", Loading: true);
+            })
             .ToArray();
+        return fresh;
     }
 
     void RebuildPlans() =>

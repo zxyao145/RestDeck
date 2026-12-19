@@ -21,6 +21,10 @@ public class JobEngineTests
         return (store, runner, config);
     }
 
+    /// <summary>Calls made by jobs; the read-only <c>--no-lock</c> calls are repo refreshes, which every finished job triggers.</summary>
+    static List<(ResticCall Call, RepoConfig Repo)> JobCalls(FakeResticRunner runner) =>
+        runner.Calls.Where(c => !c.Call.Args.Contains("--no-lock")).ToList();
+
     static IEnumerable<string?> ToastTitles(AppStore s) => s.Toasts.Peek().Select(t => t.Title);
 
     /// <summary>A backup the way plan runs do it: restic with --json, status from the shared exit-code mapping.</summary>
@@ -44,7 +48,7 @@ public class JobEngineTests
 
         runner.Release();
         await s.WhenIdle();
-        Assert.Single(runner.Calls);
+        Assert.Single(JobCalls(runner));
     }
 
     [Fact]
@@ -62,7 +66,7 @@ public class JobEngineTests
         runner.Release(); // the backup, once it starts
         await s.WhenIdle();
 
-        Assert.Equal(["check", "backup"], runner.Calls.Select(c => c.Call.Args[2]));
+        Assert.Equal(["check", "backup"], JobCalls(runner).Select(c => c.Call.Args[2]));
         Assert.Equal([("backup", JobStatus.Success), ("check", JobStatus.Success)], s.Tasks.Value.Select(t => (t.Type, t.Status)));
         Assert.Equal(0, s.QueueLength.Value);
         Assert.Null(s.ActiveJob.Value);
@@ -197,7 +201,7 @@ public class JobEngineTests
         s.StopActiveJob();
         await s.WhenIdle();
 
-        Assert.Single(runner.Calls);
+        Assert.Single(JobCalls(runner));
         Assert.Equal(JobStatus.Cancelled, s.Tasks.Value[0].Status);
     }
 
@@ -258,7 +262,7 @@ public class JobEngineTests
         Assert.False(s.EnqueueJob(Backup(), scheduled: true));
         Assert.Contains(AppStore.ResticMissingMessage, ToastTitles(s));
         Assert.Empty(s.Tasks.Value);
-        Assert.Empty(runner.Calls);
+        Assert.Empty(JobCalls(runner));
     }
 
     [Fact]

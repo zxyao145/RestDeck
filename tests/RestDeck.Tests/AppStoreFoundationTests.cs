@@ -28,7 +28,9 @@ public class AppStoreFoundationTests
     [Fact]
     public void Start_loads_config_and_tasks()
     {
-        var (s, _, _, _) = StoreFactory.Create(Config("/opt/restic", [".git"]), [Task("t1", JobStatus.Success)]);
+        // Refresh is held so the repo is seen as Start leaves it: loading.
+        var s = new AppStore(new MemoryConfigStore(Config("/opt/restic", [".git"]), [Task("t1", JobStatus.Success)]), new FakeResticRunner { HoldRefresh = true });
+        s.Start();
 
         Assert.Equal(["r1"], s.Repos.Value.Select(r => r.Id));
         Assert.Equal(["p1"], s.Plans.Value.Select(p => p.Id));

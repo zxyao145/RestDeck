@@ -17,7 +17,6 @@ foreach (var scene in scenes)
 {
     var parts = scene.Split('+');
     var store = new AppStore(new MemoryConfigStore(MockData.Config(), MockData.Tasks()), new DemoResticRunner());
-    store.Snapshots.Value = MockData.Snapshots(); // not loaded from restic yet
     store.CurrentView.Value = parts[0];
     store.Dark.Value = parts.Contains("dark");
     string path = Render(store, parts, Path.Combine(outDir, scene.Replace('+', '_') + ".png"));
