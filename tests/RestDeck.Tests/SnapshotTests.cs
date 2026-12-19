@@ -69,6 +69,19 @@ public class SnapshotTests
     }
 
     [Fact]
+    public void Explorer_decodes_json_exit_error_and_maps_known_codes()
+    {
+        var (s, runner) = Create();
+        runner.Respond = c => IsLs(c) ? new FakeReply(1, Stderr: """{"message_type":"exit_error","code":1,"message":"Fatal: boom decoded"}""") : Respond(c);
+        s.OpenExplorer("7cd18ce9");
+        Assert.Equal("Fatal: boom decoded", s.ExplorerListing("/").Error);
+
+        runner.Respond = c => IsLs(c) ? new FakeReply(10, Stderr: """{"message_type":"exit_error","code":10,"message":"Fatal: repository does not exist"}""") : Respond(c);
+        s.NavigateExplorer("/s");
+        Assert.Equal("仓库不存在或无法访问", s.ExplorerListing("/s").Error);
+    }
+
+    [Fact]
     public void Explorer_unparseable_output_is_an_error_not_an_exception()
     {
         var (s, runner) = Create();

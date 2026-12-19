@@ -95,8 +95,32 @@ public sealed partial class AppStore
     {
         ResticExit.RepoMissing => "仓库不存在或无法访问",
         ResticExit.WrongPassword => "仓库密码错误",
-        _ => r.Stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? $"restic 退出码 {r.ExitCode}",
+        _ => ResticMessage(r),
     };
+
+    /// <summary>
+    /// The human message of a failed call: the first non-empty stderr line, where a <c>--json</c> exit_error / error line
+    /// (restic 0.20 writes those to stderr) stands for its message text; without stderr, the exit code.
+    /// </summary>
+    internal static string ResticMessage(ResticResult r)
+    {
+        string? line = r.Stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
+        if (line is null) return $"restic 退出码 {r.ExitCode}";
+        if (line.StartsWith('{'))
+        {
+            try
+            {
+                return ResticJson.ParseLine(line) switch
+                {
+                    ResticExitError { Message.Length: > 0 } x => x.Message,
+                    ResticError { Message.Length: > 0 } e => e.Message,
+                    _ => line,
+                };
+            }
+            catch (Exception) { }
+        }
+        return line;
+    }
 
     /// <summary>Runs on the UI thread. Drops the result when a newer refresh started or the repo was removed or pointed elsewhere.</summary>
     void ApplyRefresh(RepoConfig repo, int gen, RepoLoad load)
@@ -221,12 +245,9 @@ public sealed partial class AppStore
             case ResticExit.WrongPassword:
                 return (RepoTestState.WrongPassword, "密码错误");
             default:
-                return (RepoTestState.Failed, FirstLine(result));
+                return (RepoTestState.Failed, ResticMessage(result));
         }
     }
-
-    static string FirstLine(ResticResult r) =>
-        r.Stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? $"restic 退出码 {r.ExitCode}";
 
     /// <summary>Writes into the open dialog, unless it was closed or reopened since <paramref name="session"/>.</summary>
     void EditRepoIfOpen(int session, Func<RepoDraft, RepoDraft> change) =>
@@ -286,7 +307,7 @@ public sealed partial class AppStore
             if (d.Mode == RepoEditorMode.Create)
             {
                 var init = await _runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "init"), repo).ConfigureAwait(false);
-                outcome = init.ExitCode == ResticExit.Ok ? (true, RepoTestState.Ok, null) : (false, RepoTestState.Failed, FirstLine(init));
+                outcome = init.ExitCode == ResticExit.Ok ? (true, RepoTestState.Ok, null) : (false, RepoTestState.Failed, ResticMessage(init));
             }
             else
             {

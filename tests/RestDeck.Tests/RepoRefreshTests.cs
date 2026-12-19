@@ -108,6 +108,14 @@ public class RepoRefreshTests
     }
 
     [Fact]
+    public async Task Json_exit_error_on_stderr_is_decoded()
+    {
+        var (s, _) = Create(c => new FakeReply(1, Stderr: """{"message_type":"exit_error","code":1,"message":"Fatal: boom decoded"}""" + "\n"));
+        await s.RefreshRepoAsync("r1");
+        Assert.Equal("Fatal: boom decoded", Repo(s, "r1").Error);
+    }
+
+    [Fact]
     public async Task Other_exit_codes_show_the_first_non_empty_stderr_line()
     {
         var (s, _) = Create(c => new FakeReply(1, Stderr: "\n  \nFatal: unable to open config file\nsecond line\n"));

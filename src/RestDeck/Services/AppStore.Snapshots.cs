@@ -89,17 +89,14 @@ public sealed partial class AppStore
             var result = await _runner.RunAsync(call, repo).ConfigureAwait(false);
             listing = result.ExitCode == ResticExit.Ok
                 ? new DirListing(false, ResticJson.ParseLs(result.Stdout, path), null)
-                : new DirListing(false, [], FirstLine(result.Stderr) ?? $"restic ls 失败 (退出码 {result.ExitCode})");
+                : new DirListing(false, [], ExitError(result));
         }
         catch (Exception)
         {
-            listing = new DirListing(false, [], "无法解析 restic 输出");
+            listing = new DirListing(false, [], UnparseableMessage);
         }
         Ui(() => SetDir(snapshotId, path, listing));
     }
-
-    static string? FirstLine(string text) =>
-        text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);
 
     public void ToggleExplorerItem(string fullPath, bool isChecked)
     {

@@ -80,6 +80,16 @@ public class RepoManagementTests
     }
 
     [Fact]
+    public async Task Test_connection_decodes_json_stderr()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(1, "", """{"message_type":"exit_error","code":1,"message":"Fatal: boom decoded"}""");
+        Fill(s, RepoEditorMode.Connect);
+        await s.TestRepoConnection();
+        Assert.Equal((RepoTestState.Failed, "Fatal: boom decoded"), (s.RepoEditor.Value!.Test, s.RepoEditor.Value.Message));
+    }
+
+    [Fact]
     public async Task Test_and_save_do_nothing_when_restic_is_missing()
     {
         var (s, runner, config) = Create();
