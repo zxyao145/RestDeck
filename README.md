@@ -23,12 +23,14 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
   - `tasks.json`：任务历史，最多 200 条，每条日志保留末尾 2000 行。
   - `excludes/`：规则较多或含 `!` 时生成的排除规则文件。
   - `instance.lock`：同一个配置目录只能打开一个 RestDeck，第二个实例只显示"RestDeck 已在运行中"提示窗口。
-- **密码明文保存**：仓库密码、Access Key、Secret 以明文写在 `config.json` 中（不使用钥匙串），只靠文件权限保护。执行时通过环境变量传给 restic，不出现在命令预览、任务日志和 Toast 中。
+- **密码明文保存**：仓库密码、Access Key、Secret 以明文写在 `config.json` 中（不使用钥匙串），只靠文件权限保护。执行时通过环境变量传给 restic，不出现在命令预览、任务日志和 Toast 中。S3 仓库运行 restic 时会去掉从终端继承的 `AWS_SESSION_TOKEN`、`AWS_SECURITY_TOKEN`、`AWS_PROFILE`，只用仓库自己的 Key。
+- **另存一份仓库密码**：`config.json` 是 RestDeck 中密码的唯一副本，丢了密码就无法再读取仓库里的任何备份。请把每个仓库的密码（以及 S3 的 Key）另外保存在密码管理器等可靠的地方。
 - **S3 兼容存储的地址模板**（后端类型选 S3）：
   - Cloudflare R2：`s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket>`
   - Backblaze B2：`s3:https://s3.<region>.backblazeb2.com/<bucket>`
+- **本地仓库路径**（后端类型选 Local）：必须是绝对路径或以 `~/` 开头，例如 `/Volumes/<磁盘>/restic`、`~/restic-repo`。
 - **完全磁盘访问权限**：备份 `~/Documents`、`~/Desktop`、照片库等目录时，macOS 要求给启动 RestDeck 的程序（例如终端）授予"完全磁盘访问权限"。RestDeck 不会申请该权限；缺少权限时 restic 报出的 `operation not permitted` 会完整显示在任务日志里。部分文件读不到时备份以"有警告"结束，并跳过本次保留策略清理。
-- **定时计划只在程序打开期间执行**：关闭窗口后不再执行；错过的执行时间点（睡眠或程序未打开期间）不补跑。
+- **定时计划只在程序打开期间执行**：关闭窗口后不再执行；错过的执行时间点（睡眠或程序未打开期间）不补跑；到点时同一计划上一次执行仍在运行或排队，本次跳过。
 - **restic 查找顺序**：`config.json` 中的 `resticPath` → `PATH` → `/opt/homebrew/bin/restic` → `/usr/local/bin/restic`。从 Finder 启动时 `PATH` 很短，靠后两项兜底。
 - **退出**：关闭窗口和退出程序（Cmd+Q、程序坞中的"退出"、注销或关机）处理相同：有任务在运行时，先向 restic 发送 SIGINT，最多等 10 秒让它退出并释放仓库锁，再把该任务记为"已停止"；排队中的任务不再执行。restic 10 秒内仍未退出时程序照常结束，仓库可能残留锁，可在「仓库管理」中执行 Unlock。
 
@@ -55,11 +57,17 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 | `tests/RestDeck.Tests/` | 单元测试、headless 交互测试；`ResticRunnerTests`、`EndToEndTests`、`QuitHookTests` 在临时目录里调用真实 restic（`QuitHookTests` 把测试程序集作为子进程运行，在备份途中调用 `exit()`，模拟 Cmd+Q） |
 | `tools/RestDeck.Preview/` | 无窗口截图工具 |
 
+## 保留策略
+
+- 计划的每次备份都带标签 `restdeck-plan=<计划 ID>`，保留策略只对带这个标签的快照执行：`restic forget --tag restdeck-plan=<计划 ID> --keep-... --prune`。所以一个计划的策略不会删除其他计划的快照，也不会动用命令行或其他工具做的快照（它们没有这个标签），即使主机和路径相同。
+- 前缀 `restdeck-plan=` 保留给 RestDeck：计划的标签不能以它开头。手工编辑 `config.json` 时，计划 ID 为空的计划照常备份但跳过保留策略清理；ID 含逗号、空白或与其他计划重复的计划不会执行。
+
 ## 排除规则
 
 - 全局规则（左侧菜单「全局设置 → 全局排除规则」页面，改完点保存才生效）和计划规则都是每行一条，`#` 开头为注释，支持 `!` 取反。
 - 最终规则 = 全局规则 + 计划规则（全局在前，重复项保留最后一次出现），见 `ResticCli.MergeExcludes`。restic 以最后一条匹配的规则为准，所以计划里可以用 `!pattern` 放行全局排除的内容。
 - 合并后不超过 5 条且没有 `!` 时，预览里直接写 `--exclude`；否则写入 `~/.config/resticui/excludes/<计划名>.exclude` 并使用 `--exclude-file`。
+- restic 不展开排除规则里的 `~`，所以 RestDeck 会把规则开头的 `~/`（包括 `!~/`）换成主目录的绝对路径，预览和实际执行一致。规则中间的 `~` 原样保留。
 
 ## AwAUI 注意事项（本项目踩过的）
 
