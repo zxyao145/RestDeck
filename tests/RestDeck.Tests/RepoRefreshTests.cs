@@ -216,22 +216,68 @@ public class RepoRefreshTests
         Assert.Empty(s.Snapshots.Value);
     }
 
+    const string OneSnapshot = """[{"time":"2026-12-18T23:08:46-08:00","paths":["/Users/me/src"],"hostname":"h1","id":"7cd18ce9a58d","short_id":"7cd18ce9"}]""";
+
     [Fact]
     public async Task Refresh_finishing_after_the_repo_changed_does_not_overwrite_the_new_state()
     {
-        var (s, runner) = Create();
-        runner.HoldRefresh = true;
+        // The old backend answers with 1 snapshot, the new one with 2.
+        var (s, runner) = Create(c => c.Args[1] == "/tmp/r1" && Sub(c).StartsWith("snapshots") ? new FakeReply(Stdout: OneSnapshot) : Healthy(c));
+        var gate = runner.HoldUri("/tmp/r1");
 
-        var stale = s.RefreshRepoAsync("r1");
-        s.UpdateConfig(c => c with { Repos = [R1 with { Uri = "/tmp/elsewhere" }] }); // new backend: Loading, and its own refresh starts
-        Assert.True(Repo(s, "r1").Loading);
-        for (int i = 0; i < 8; i++) runner.Release();
-        runner.HoldRefresh = false;
+        var stale = s.RefreshRepoAsync("r1"); // parked on its first call
+        runner.UnholdUri("/tmp/r1");
+        s.UpdateConfig(c => c with { Repos = [R1 with { Uri = "/tmp/elsewhere" }] }); // its own refresh runs to completion
+        Assert.Equal(2, s.Snapshots.Value.Count(x => x.Repo == "r1"));
+
+        gate.Release(10); // the stale refresh now finishes last
         await stale;
-        await Task.Delay(200); // the replacement refresh runs on the pool
 
         Assert.Equal("/tmp/elsewhere", Repo(s, "r1").Uri);
         Assert.False(Repo(s, "r1").Loading);
+        Assert.Equal(2, Repo(s, "r1").SnapshotsCount);
+        Assert.Equal(2, s.Snapshots.Value.Count(x => x.Repo == "r1"));
+    }
+
+    [Fact]
+    public async Task An_older_refresh_finishing_last_does_not_overwrite_the_newer_one()
+    {
+        string snapshots = SnapshotsJson; // what the repo says when a call is answered
+        var (s, runner) = Create(c => Sub(c).StartsWith("snapshots") ? new FakeReply(Stdout: snapshots) : Healthy(c));
+        var gate = runner.HoldUri("/tmp/r1");
+
+        var older = s.RefreshRepoAsync("r1"); // parked on its first call
+        runner.UnholdUri("/tmp/r1");
+        await s.RefreshRepoAsync("r1");       // the newer refresh completes first, with 2 snapshots
+        Assert.Equal(2, Repo(s, "r1").SnapshotsCount);
+
+        snapshots = OneSnapshot;              // the older refresh will read this
+        gate.Release(10);
+        await older;
+
+        Assert.Equal(2, Repo(s, "r1").SnapshotsCount);
+        Assert.Equal(2, s.Snapshots.Value.Count(x => x.Repo == "r1"));
+    }
+
+    [Fact]
+    public async Task A_hanging_repo_does_not_keep_the_others_loading()
+    {
+        var (s, runner) = Create(null, R1, R2);
+        var gate = runner.HoldUri("/tmp/r1");
+
+        var all = s.RefreshAllAsync(); // r1 hangs on its first call
+
+        Assert.False(all.IsCompleted);
+        var r2 = Repo(s, "r2");
+        Assert.False(r2.Loading);
+        Assert.Null(r2.Error);
+        Assert.Equal(2, s.Snapshots.Value.Count(x => x.Repo == "r2"));
+        Assert.DoesNotContain(s.Snapshots.Value, x => x.Repo == "r1");
+
+        gate.Release(10);
+        await all;
+
+        Assert.Null(Repo(s, "r1").Error);
         Assert.Equal(2, s.Snapshots.Value.Count(x => x.Repo == "r1"));
     }
 

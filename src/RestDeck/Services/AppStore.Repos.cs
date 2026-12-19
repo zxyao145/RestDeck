@@ -19,12 +19,9 @@ public sealed partial class AppStore
     readonly Lock _refreshLock = new();
     readonly Dictionary<string, int> _refreshGen = [];
 
-    /// <summary>Refreshes every repo, one after the other. Never throws.</summary>
-    public async Task RefreshAllAsync()
-    {
-        foreach (string id in _config.Repos.Select(r => r.Id).ToArray())
-            await RefreshRepoAsync(id).ConfigureAwait(false);
-    }
+    /// <summary>Refreshes every repo in parallel, so a slow or unreachable one never keeps the others loading. Never throws.</summary>
+    public Task RefreshAllAsync() =>
+        Task.WhenAll(_config.Repos.Select(r => r.Id).ToArray().Select(RefreshRepoAsync));
 
     /// <summary>
     /// Loads a repo's version, snapshots, stats and locks (read-only, no repo lock, not queued as a job) and writes them

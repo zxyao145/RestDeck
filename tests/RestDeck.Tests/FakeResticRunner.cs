@@ -24,12 +24,33 @@ public sealed class FakeResticRunner : IResticRunner
     /// <summary>Like <see cref="Hold"/>, but for the read-only <c>--no-lock</c> calls of repo refreshes, which <see cref="Hold"/> leaves alone.</summary>
     public bool HoldRefresh { get; set; }
 
+    readonly Dictionary<string, SemaphoreSlim> _uriGates = [];
+
+    /// <summary>
+    /// Parks every read-only (<c>--no-lock</c>) call on the repo with this URI until the returned gate is released.
+    /// Calls already parked keep waiting on that gate after <see cref="UnholdUri"/>; later calls pass.
+    /// </summary>
+    public SemaphoreSlim HoldUri(string uri)
+    {
+        var gate = new SemaphoreSlim(0);
+        lock (_uriGates) _uriGates[uri] = gate;
+        return gate;
+    }
+
+    public void UnholdUri(string uri)
+    {
+        lock (_uriGates) _uriGates.Remove(uri);
+    }
+
     /// <summary>Lets one held call proceed; a release with no call waiting is kept for the next one.</summary>
     public void Release() => _gate.Release();
 
     public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, CancellationToken cancel = default)
     {
         lock (Calls) Calls.Add((call, repo));
+        SemaphoreSlim? uriGate = null;
+        if (call.Args.Contains("--no-lock")) lock (_uriGates) _uriGates.TryGetValue(repo.Uri, out uriGate);
+        if (uriGate is not null) await uriGate.WaitAsync(cancel);
         if (call.Args.Contains("--no-lock") ? HoldRefresh : Hold)
         {
             try { await _gate.WaitAsync(cancel); }
