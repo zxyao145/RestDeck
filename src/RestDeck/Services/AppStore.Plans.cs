@@ -22,6 +22,7 @@ public sealed partial class AppStore
 {
     const string PlanRunType = "backup";
     const string SkippedForgetMessage = "备份有文件无法读取（退出码 3），本次跳过保留策略清理";
+    static readonly string PlanTagPrefix = ResticCli.PlanTag(string.Empty); // "restdeck-plan="
 
     // ---------------------------------------------------------------- plan cards
 
@@ -137,7 +138,10 @@ public sealed partial class AppStore
         if (plan.Name.Length == 0) return "请填写计划名称";
         if (_config.Plans.Any(p => p.Id != plan.Id && string.Equals(p.Name, plan.Name, StringComparison.OrdinalIgnoreCase))) return "计划名称已存在";
         if (_config.Repos.All(r => r.Id != plan.Repo)) return "请选择目标仓库";
-        return PathError(plan.Paths);
+        if (PathError(plan.Paths) is { } pathError) return pathError;
+        // A user tag with the plan prefix would put this plan's snapshots under another plan's retention policy.
+        if (plan.Tags.Any(t => t.StartsWith(PlanTagPrefix, StringComparison.Ordinal))) return "标签不能以 restdeck-plan= 开头（该前缀保留给 RestDeck）";
+        return null;
     }
 
     /// <summary>restic stores a relative path as given, which later restores cannot match: only absolute and <c>~/</c> paths are accepted.</summary>
@@ -182,18 +186,38 @@ public sealed partial class AppStore
     }
 
     /// <summary>
-    /// Runs the plan, as saved when called, as one job: backup, then the plan's forget --prune only if the backup fully succeeded.
+    /// True when the plan's id can scope a forget to the plan's own snapshots. restic splits <c>--tag</c> values on commas,
+    /// and two plans with one id would share one retention scope. Generated ids always pass; a hand-edited config may not.
+    /// </summary>
+    bool IsForgetScopeSafe(PlanConfig plan) =>
+        plan.Id.Length > 0 && !plan.Id.Contains(',') && !plan.Id.Any(char.IsWhiteSpace) && _config.Plans.Count(p => p.Id == plan.Id) == 1;
+
+    static string UnsafeScopeMessage(PlanConfig plan) => $"计划 {plan.Name} 的 ID 无效或重复，已跳过保留策略清理";
+
+    /// <summary>
+    /// Runs the plan as one job: backup, then the plan's forget --prune only if the backup fully succeeded.
     /// A scheduled run queues behind a running job; a manual one is refused while busy. False when neither started nor queued.
     /// </summary>
     public bool RunPlan(string planId, bool scheduled = false)
     {
         if (_config.Plans.FirstOrDefault(p => p.Id == planId) is not { } plan) return false;
-        return EnqueueJob(new JobSpec(PlanRunType, plan.Name, plan.Repo, plan.Id, run => PlanJob(run, plan)), scheduled);
+        return EnqueueJob(new JobSpec(PlanRunType, plan.Name, plan.Repo, plan.Id, run => PlanJob(run, planId, plan.Repo)), scheduled);
     }
 
-    async Task<JobStatus> PlanJob(JobRun run, PlanConfig plan)
+    async Task<JobStatus> PlanJob(JobRun run, string planId, string repoId)
     {
-        // Up to the first await this runs on the UI thread, which owns the config and the exclude file.
+        // Up to the first await this runs on the UI thread as the job starts. A run that waited in the queue uses the plan as
+        // saved now, so a policy the user loosened or removed meanwhile is never applied.
+        if (_config.Plans.FirstOrDefault(p => p.Id == planId) is not { } plan)
+        {
+            run.Log("计划已删除，任务取消");
+            return JobStatus.Cancelled;
+        }
+        if (plan.Repo != repoId) // the job is bound to the repo it was queued for
+        {
+            run.Log("计划的目标仓库已更改，请重新执行");
+            return JobStatus.Failed;
+        }
         if (PathError(plan.Paths) is { } invalid) // a hand-edited config can hold paths the editor rejects
         {
             run.Log(invalid);
@@ -201,6 +225,7 @@ public sealed partial class AppStore
         }
         var repo = _config.Repos.FirstOrDefault(r => r.Id == plan.Repo) ?? throw new InvalidOperationException(RepoMissing(plan.Repo));
         var calls = BuildPlanCalls(plan, repo);
+        bool scopeSafe = IsForgetScopeSafe(plan);
         if (calls.ExcludeFile is not null) _configStore.WriteExcludeFile(plan.Name, calls.ExcludeRules); // regenerated before every run
 
         var backup = await run.Restic(calls.Backup, json: true);
@@ -212,6 +237,11 @@ public sealed partial class AppStore
             return status;
         }
         if (calls.Forget is null) return status; // no retention policy
+        if (!scopeSafe)
+        {
+            run.Log(UnsafeScopeMessage(plan));
+            return JobStatus.Warning;
+        }
 
         // After a stop, Restic returns exit 130 without starting the forget.
         var forget = await run.Restic(calls.Forget, json: false);
@@ -243,8 +273,8 @@ public sealed partial class AppStore
     public bool CanRunPolicyPrune => SelectedRepo.Value != "all";
 
     /// <summary>
-    /// On the selected repo: each plan's tag-scoped forget (without --prune), then one prune.
-    /// Stops at the first restic call that does not succeed.
+    /// On the selected repo: each plan's tag-scoped forget (without --prune), then one prune. A plan whose id cannot scope
+    /// a forget is skipped and makes the job a warning. Stops at the first restic call that does not succeed.
     /// </summary>
     public void RunPolicyPrune()
     {
@@ -254,23 +284,32 @@ public sealed partial class AppStore
             Toast("请先在左侧选择一个仓库", ToastTone.Amber);
             return;
         }
-        var plans = _config.Plans.Where(p => p.Repo == repoId).ToArray();
         EnqueueJob(new JobSpec("forget --prune", "Policy Prune", repoId, null, async run =>
         {
+            // The config is read before the first await, on the UI thread, as the job starts.
             var repo = _config.Repos.FirstOrDefault(r => r.Id == repoId) ?? throw new InvalidOperationException(RepoMissing(repoId));
             var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
-            foreach (var plan in plans)
+            var plans = _config.Plans.Where(p => p.Repo == repoId).Select(p => (Plan: p, ScopeSafe: IsForgetScopeSafe(p))).ToArray();
+            bool skipped = false;
+            foreach (var (plan, scopeSafe) in plans)
             {
                 if (ResticCli.ForgetPlan(repoArgs, plan.Id, plan.Retention, prune: false) is not { } forget)
                 {
                     run.Log($"计划 {plan.Name} 未设置保留策略，跳过");
                     continue;
                 }
+                if (!scopeSafe)
+                {
+                    run.Log(UnsafeScopeMessage(plan));
+                    skipped = true;
+                    continue;
+                }
                 var result = await run.Restic(forget, json: false);
                 if (result.ExitCode != ResticExit.Ok) return StatusForExit(result.ExitCode);
             }
             var prune = await run.Restic(ResticCli.Call(repoArgs, "prune"), json: false);
-            return StatusForExit(prune.ExitCode);
+            var status = StatusForExit(prune.ExitCode);
+            return skipped && status == JobStatus.Success ? JobStatus.Warning : status;
         }), scheduled: false);
     }
 }

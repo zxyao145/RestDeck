@@ -89,6 +89,22 @@ public class PlanTests
     }
 
     [Fact]
+    public void Reserved_plan_tag_is_rejected()
+    {
+        var (s, _, config) = Create([R1], []);
+        s.OpenPlanEditor();
+        s.EditPlan(d => d with { Name = "docs", Paths = "/docs", Tags = "docs, restdeck-plan=plan-123" });
+        s.SavePlan();
+        Assert.Equal("标签不能以 restdeck-plan= 开头（该前缀保留给 RestDeck）", s.PlanEditor.Value!.Error);
+        Assert.Empty(config.Config.Plans);
+
+        s.EditPlan(d => d with { Tags = "docs, plan-123" });
+        s.SavePlan();
+        Assert.Null(s.PlanEditor.Value);
+        Assert.Equal(["docs", "plan-123"], config.Config.Plans[0].Tags);
+    }
+
+    [Fact]
     public void Save_persists_and_delete_confirms()
     {
         var (s, _, config) = Create([R1], []);
@@ -220,6 +236,88 @@ public class PlanTests
         Assert.Equal(JobStatus.Cancelled, s.Tasks.Value[0].Status);
     }
 
+    [Theory]
+    [InlineData("p1", true)]    // a copy-pasted plan block: two plans would share one retention scope
+    [InlineData("p1,x", false)] // restic splits --tag values on commas
+    [InlineData("p 1", false)]
+    [InlineData("", false)]
+    public async Task Unsafe_plan_id_backs_up_but_skips_the_forget(string id, bool duplicate)
+    {
+        PlanConfig[] plans = duplicate ? [Plan(id, "docs"), Plan(id, "copy", paths: ["/copy"])] : [Plan(id, "docs")];
+        var (s, runner, _) = Create([R1], plans);
+
+        Assert.True(s.RunPlan(id));
+        await s.WhenIdle();
+
+        Assert.Equal(["backup"], JobCalls(runner).Select(c => c.Args[2]));
+        var t = s.Tasks.Value[0];
+        Assert.Equal(JobStatus.Warning, t.Status);
+        Assert.Contains("计划 docs 的 ID 无效或重复，已跳过保留策略清理", t.Logs);
+    }
+
+    [Fact]
+    public async Task Queued_run_uses_the_retention_saved_when_it_starts()
+    {
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs")]);
+        runner.Hold = true;
+        Assert.True(s.RunJob("check", "Repository Check", "r1"));
+        Assert.True(s.RunPlan("p1", scheduled: true));
+
+        s.OpenPlanEditor("p1"); // the user drops the policy while the run waits
+        s.EditPlan(d => d with { KeepLast = 0, KeepDaily = 0, KeepWeekly = 0, KeepMonthly = 0 });
+        s.SavePlan();
+
+        runner.Hold = false;
+        runner.Release(); // the check
+        await s.WhenIdle();
+
+        Assert.Equal(["check", "backup"], JobCalls(runner).Select(c => c.Args[2]));
+        Assert.Equal(("p1", JobStatus.Success), (s.Tasks.Value[0].PlanId, s.Tasks.Value[0].Status));
+    }
+
+    [Fact]
+    public async Task Queued_run_fails_when_the_plan_moved_to_another_repo()
+    {
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs")]);
+        runner.Hold = true;
+        Assert.True(s.RunJob("check", "Repository Check", "r1"));
+        Assert.True(s.RunPlan("p1", scheduled: true));
+
+        s.OpenPlanEditor("p1");
+        s.EditPlan(d => d with { Repo = "r2" });
+        s.SavePlan();
+
+        runner.Hold = false;
+        runner.Release(); // the check
+        await s.WhenIdle();
+
+        Assert.Equal(["check"], JobCalls(runner).Select(c => c.Args[2]));
+        var t = s.Tasks.Value[0];
+        Assert.Equal(("p1", JobStatus.Failed), (t.PlanId, t.Status));
+        Assert.Contains("计划的目标仓库已更改，请重新执行", t.Logs);
+    }
+
+    [Fact]
+    public async Task Queued_run_of_a_plan_gone_from_the_config_is_cancelled()
+    {
+        // DeletePlan drops queued runs; this covers a plan that leaves the config any other way while its run waits.
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs")]);
+        runner.Hold = true;
+        Assert.True(s.RunJob("check", "Repository Check", "r1"));
+        Assert.True(s.RunPlan("p1", scheduled: true));
+
+        s.UpdateConfig(c => c with { Plans = [] });
+
+        runner.Hold = false;
+        runner.Release(); // the check
+        await s.WhenIdle();
+
+        Assert.Equal(["check"], JobCalls(runner).Select(c => c.Args[2]));
+        var t = s.Tasks.Value[0];
+        Assert.Equal(("p1", JobStatus.Cancelled), (t.PlanId, t.Status));
+        Assert.Contains("计划已删除，任务取消", t.Logs);
+    }
+
     [Fact]
     public async Task Failed_forget_is_warning()
     {
@@ -340,6 +438,29 @@ public class PlanTests
         ], JobCalls(runner).Select(c => string.Join(' ', c.Args)));
         var t = Assert.Single(s.Tasks.Value);
         Assert.Equal(("r1", JobStatus.Success), (t.Repo, t.Status));
+    }
+
+    [Fact]
+    public async Task Policy_prune_skips_unsafe_plan_ids_and_goes_on()
+    {
+        var (s, runner, _) = Create([R1],
+            [Plan("p1", "docs"), Plan("a,b", "bad"), Plan("p3", "dup-1"), Plan("p3", "dup-2"), Plan("p2", "photos")]);
+        s.SelectedRepo.Value = "r1";
+
+        s.RunPolicyPrune();
+        await s.WhenIdle();
+
+        Assert.Equal(
+        [
+            "-r /tmp/r1 forget --tag restdeck-plan=p1 --keep-last 5",
+            "-r /tmp/r1 forget --tag restdeck-plan=p2 --keep-last 5",
+            "-r /tmp/r1 prune",
+        ], JobCalls(runner).Select(c => string.Join(' ', c.Args)));
+        var t = s.Tasks.Value[0];
+        Assert.Equal(JobStatus.Warning, t.Status);
+        Assert.Contains("计划 bad 的 ID 无效或重复，已跳过保留策略清理", t.Logs);
+        Assert.Contains("计划 dup-1 的 ID 无效或重复，已跳过保留策略清理", t.Logs);
+        Assert.Contains("计划 dup-2 的 ID 无效或重复，已跳过保留策略清理", t.Logs);
     }
 
     [Fact]
