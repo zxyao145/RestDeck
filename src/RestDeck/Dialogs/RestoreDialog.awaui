@@ -28,7 +28,7 @@
                     <Checkbox Id="restore-dryrun" Checked="@d.DryRun" CheckedChanged="SetDryRun" Label="仅演练 (--dry-run)" Class="pb-1.5" />
                 </div>
 
-                <CodeBlock Code="@AppStore.RestorePreview(d)" FileName="等效 CLI 命令" ShowLineNumbers="false" OnCopy="Store.CopyText" />
+                <CodeBlock Code="@Store.RestorePreview(d)" FileName="等效 CLI 命令" ShowLineNumbers="false" OnCopy="Store.CopyText" />
             </div>
 
             <DialogFooter>

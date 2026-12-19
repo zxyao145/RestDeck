@@ -275,6 +275,9 @@ internal sealed class JobRun
     /// <summary>The backup summary of the last <c>json: true</c> call that reported one.</summary>
     public ResticSummary? LastSummary { get; private set; }
 
+    /// <summary>The restore summary of the last <c>json: true</c> call that reported one.</summary>
+    public ResticRestoreSummary? LastRestoreSummary { get; private set; }
+
     internal void Stop() => _cts.Cancel();
 
     /// <summary>
@@ -330,6 +333,9 @@ internal sealed class JobRun
                     + (s.SnapshotId is { } id ? $"\nsnapshot {id[..Math.Min(8, id.Length)]} saved" : string.Empty));
                 SetStats(new TaskStats(s.FilesNew, s.FilesChanged, s.FilesUnmodified, s.DirsNew + s.DirsChanged + s.DirsUnmodified,
                     Fmt.Bytes(s.DataAdded), Fmt.Bytes(s.TotalBytesProcessed), s.TotalBytesProcessed, s.DataAddedPacked), Fmt.Bytes(s.DataAdded));
+                break;
+            case ResticRestoreSummary r:
+                LastRestoreSummary = r;
                 break;
             case var other when Describe(other) is { } text:
                 Log(text);

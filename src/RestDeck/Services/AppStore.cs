@@ -24,10 +24,6 @@ public sealed record ActiveJob(
     string TaskId, string Type, string PlanName, string RepoId, int Progress, string CurrentFile, string Stats,
     bool Indeterminate = false, bool Stopping = false);
 
-public sealed record ExplorerState(string SnapshotId, string CurrentPath, IReadOnlyList<string> Selected);
-
-public sealed record RestoreDraft(string SnapshotId, string Repo, string Include, string Target, string Overwrite, bool DryRun);
-
 /// <summary>A pending "are you sure?" question; <see cref="OnConfirm"/> runs only if the user accepts.</summary>
 public sealed record ConfirmRequest(string Title, string Message, string ActionLabel, Action OnConfirm);
 
@@ -281,82 +277,5 @@ public sealed partial class AppStore
             GlobalExcludesDraft.Value = null;
         });
         Toast($"全局排除规则已保存 ({ResticCli.ExcludeRules(lines).Count} 条)", ToastTone.Emerald);
-    }
-
-    // ---------------------------------------------------------------- snapshot explorer
-
-    public void OpenExplorer(string snapshotId)
-    {
-        if (Snapshots.Peek().All(s => s.Id != snapshotId)) return;
-        Explorer.Value = new ExplorerState(snapshotId, "/", []);
-    }
-
-    public void CloseExplorer() => Explorer.Value = null;
-
-    public void NavigateExplorer(string path)
-    {
-        if (Explorer.Peek() is { } e) Explorer.Value = e with { CurrentPath = path };
-    }
-
-    public static IReadOnlyList<FsEntry> ListDir(string path) =>
-        MockData.MockFs.TryGetValue(path, out var items) ? items : [];
-
-    public void ToggleExplorerItem(string fullPath, bool isChecked)
-    {
-        if (Explorer.Peek() is not { } e) return;
-        var selected = e.Selected.Where(p => p != fullPath).ToList();
-        if (isChecked) selected.Add(fullPath);
-        Explorer.Value = e with { Selected = selected };
-    }
-
-    /// <summary>Replaces the selection inside the current directory; picks made in other directories are kept.</summary>
-    public void SetExplorerDirSelection(IReadOnlyList<string> selectedHere)
-    {
-        if (Explorer.Peek() is not { } e) return;
-        var here = ListDir(e.CurrentPath).Select(i => ResticCli.ChildPath(e.CurrentPath, i.Name)).ToArray();
-        var selected = e.Selected.Except(here).Concat(selectedHere).ToList();
-        Explorer.Value = e with { Selected = selected };
-    }
-
-    public void OpenRestoreFromExplorer()
-    {
-        if (Explorer.Peek() is not { } e) return;
-        OpenRestore(e.SnapshotId, e.Selected.Count > 0 ? string.Join(", ", e.Selected) : e.CurrentPath);
-    }
-
-    // ---------------------------------------------------------------- restore & forget
-
-    public void OpenRestore(string snapshotId, string include)
-    {
-        var snap = Snapshots.Peek().FirstOrDefault(s => s.Id == snapshotId);
-        Restore.Value = new RestoreDraft(snapshotId, snap?.Repo ?? "prod-s3-r2", include, "/tmp/restic-restore", "always", false);
-    }
-
-    public void EditRestore(Func<RestoreDraft, RestoreDraft> change)
-    {
-        if (Restore.Peek() is { } d) Restore.Value = change(d);
-    }
-
-    public static string RestorePreview(RestoreDraft d) =>
-        ResticCli.Restore(["-r", "/tmp/restic-repo"], d.SnapshotId,
-            string.IsNullOrWhiteSpace(d.Target) ? "/tmp/restic-restore" : d.Target.Trim(),
-            d.Include.Trim() is { Length: > 0 } inc && inc != "/" ? ResticCli.SplitCommas(inc) : [],
-            d.Overwrite, d.DryRun).Display;
-
-    public void ExecuteRestore()
-    {
-        if (Restore.Peek() is not { } d) return;
-        Reactive.Batch(() =>
-        {
-            Restore.Value = null;
-            Explorer.Value = null;
-        });
-        RunJob("restore", $"Restore {d.SnapshotId}", d.Repo);
-    }
-
-    public void ForgetSnapshot(string snapshotId)
-    {
-        Snapshots.Value = Snapshots.Peek().Where(s => s.Id != snapshotId).ToArray();
-        Toast($"快照 {snapshotId} 已标记移除 (Forget)", ToastTone.Amber);
     }
 }

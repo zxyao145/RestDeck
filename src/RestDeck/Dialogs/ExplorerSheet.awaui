@@ -1,11 +1,12 @@
 @* Right-side drawer: browse a snapshot's tree, tick files/dirs, hand the selection to the restore dialog. *@
 @{
     var e = Store.Explorer.Value;
+    var listing = e is null ? null : Store.ExplorerListing(e.CurrentPath);
     var snap = e is null ? null : Store.Snapshots.Value.FirstOrDefault(s => s.Id == e.SnapshotId);
 }
 <Drawer Open="@(e is not null)" OnOpenChange="OnOpenChange">
     <DrawerContent Side="DrawerSide.Right" Class="w-full max-w-3xl">
-        @if (e is not null && snap is not null)
+        @if (e is not null && listing is not null && snap is not null)
         {
             <DrawerHeader>
                 <div class="flex items-center gap-2">
@@ -27,13 +28,27 @@
             </div>
 
             <div class="min-h-0 flex-1 overflow-y-auto">
-                <Table Columns="@Columns" Rows="@Rows(e.CurrentPath)" Density="TableDensity.Compact" Caption="快照文件" EmptyText="空目录"
+                @if (listing.Loading)
+                {
+                    <div class="flex items-center justify-center gap-2 py-6 text-xs text-muted">
+                        <ProgressRing />
+                        <text>正在读取目录...</text>
+                    </div>
+                }
+                else if (listing.Error is { } error)
+                {
+                    <Alert Tone="AlertTone.Danger" Description="@error" />
+                }
+                else
+                {
+                <Table Columns="@Columns" Rows="@Rows(e.CurrentPath, listing)" Density="TableDensity.Compact" Caption="快照文件" EmptyText="空目录"
                        SelectionMode="TableSelectionMode.Multiple" SelectsOnRowClick="false" ShowFooter="false"
                        SelectedIds="@e.Selected" SelectedIdsChanged="Store.SetExplorerDirSelection" SelectAllLabel="全选" />
+                }
             </div>
 
             <DrawerFooter Class="sm:items-center sm:justify-between">
-                <text class="font-mono text-[11px] text-muted">restic ls --long @snap.Id</text>
+                <text class="font-mono text-[11px] text-muted">@Store.ExplorerCommand(e)</text>
                 <div class="flex items-center gap-2">
                     <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.CloseExplorer())">关闭</Button>
                     <Button Size="ControlSize.Small" OnClick="@(_ => Store.OpenRestoreFromExplorer())">
@@ -63,7 +78,7 @@
         .Select(c => new BreadcrumbItem(c.Label, OnClick: () => Store.NavigateExplorer(c.Path), IsCurrent: c.Path == current))
         .ToArray();
 
-    TableRow[] Rows(string dir) => AppStore.ListDir(dir).Select(item =>
+    TableRow[] Rows(string dir, DirListing listing) => listing.Items.Select(item =>
     {
         string full = ResticCli.ChildPath(dir, item.Name);
         Node name = item.IsDir
