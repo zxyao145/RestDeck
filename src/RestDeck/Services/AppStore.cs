@@ -120,6 +120,7 @@ public sealed partial class AppStore
             RebuildPlans();
         });
         _ = RefreshAllAsync();
+        ArmScheduler();
     }
 
     /// <summary>Runs <paramref name="a"/> on the UI thread (inline when <see cref="UiPost"/> is not wired).</summary>

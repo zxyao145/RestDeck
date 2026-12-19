@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <PackageReference Include="AwAUI" Version="$(AwAUIVersion)" />
+    <PackageReference Include="Cronos" Version="0.13.0" />
     <PackageReference Include="AwAUI.Markup" Version="$(AwAUIVersion)" />
     <PackageReference Include="AwAUI.Arc.Primitives" Version="$(ArcVersion)" />
     <PackageReference Include="AwAUI.Arc.Tables" Version="$(ArcVersion)" />

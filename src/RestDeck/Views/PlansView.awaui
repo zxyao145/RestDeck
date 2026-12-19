@@ -72,7 +72,7 @@
     {
         "ok" => DotOk,
         "warning" => DotWarning,
-        "failed" => DotFailed,
+        "failed" or "invalid" => DotFailed, // an invalid cron never runs, so it reads as a problem
         _ => DotNever,
     };
 

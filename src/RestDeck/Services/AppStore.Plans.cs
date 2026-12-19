@@ -30,12 +30,14 @@ public sealed partial class AppStore
     void RebuildPlans()
     {
         var tasks = Tasks.Peek();
+        RefreshSchedule();
         Plans.Value = _config.Plans
             .Select(p =>
             {
                 var last = tasks.FirstOrDefault(t => t.PlanId == p.Id && t.Status != JobStatus.Running);
+                bool valid = CronSchedule.IsValid(p.Cron);
                 return new BackupPlan(p.Id, p.Name, p.Repo, p.Paths, p.Excludes, p.Cron, ResticCli.DescribeCron(p.Cron),
-                    p.Retention, p.Tags, PlanStatus(last), last is null ? "从未执行" : RelativeTime(last.Time), "-");
+                    p.Retention, p.Tags, valid ? PlanStatus(last) : "invalid", last is null ? "从未执行" : RelativeTime(last.Time), NextRunText(p));
             })
             .ToArray();
     }

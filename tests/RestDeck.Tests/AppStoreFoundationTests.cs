@@ -29,7 +29,8 @@ public class AppStoreFoundationTests
     public void Start_loads_config_and_tasks()
     {
         // Refresh is held so the repo is seen as Start leaves it: loading.
-        var s = new AppStore(new MemoryConfigStore(Config("/opt/restic", [".git"]), [Task("t1", JobStatus.Success)]), new FakeResticRunner { HoldRefresh = true });
+        var s = new AppStore(new MemoryConfigStore(Config("/opt/restic", [".git"]), [Task("t1", JobStatus.Success)]), new FakeResticRunner { HoldRefresh = true },
+            () => new DateTimeOffset(new DateTime(2026, 12, 18, 1, 0, 0, DateTimeKind.Local)));
         s.Start();
 
         Assert.Equal(["r1"], s.Repos.Value.Select(r => r.Id));
@@ -50,7 +51,7 @@ public class AppStoreFoundationTests
         Assert.Equal(["*.tmp"], plan.Excludes);
         Assert.Equal(["docs"], plan.Tags);
         Assert.Equal(new Retention(5, 7, 4, 12), plan.Retention);
-        Assert.Equal(("never", "从未执行", "-"), (plan.Status, plan.LastRun, plan.NextRun));
+        Assert.Equal(("never", "从未执行", "12-18 02:00"), (plan.Status, plan.LastRun, plan.NextRun));
     }
 
     [Fact]
