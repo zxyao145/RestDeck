@@ -88,12 +88,15 @@ public class PlanTests
         Assert.Equal(["DOCS", "etc"], config.Config.Plans.Select(p => p.Name));
     }
 
-    [Fact]
-    public void Reserved_plan_tag_is_rejected()
+    [Theory]
+    [InlineData("docs, restdeck-plan=plan-123")]
+    [InlineData("docs,x,restdeck-plan=plan-123")]
+    [InlineData("docs,   restdeck-plan=plan-123  ")]
+    public void Reserved_plan_tag_is_rejected(string tags)
     {
         var (s, _, config) = Create([R1], []);
         s.OpenPlanEditor();
-        s.EditPlan(d => d with { Name = "docs", Paths = "/docs", Tags = "docs, restdeck-plan=plan-123" });
+        s.EditPlan(d => d with { Name = "docs", Paths = "/docs", Tags = tags });
         s.SavePlan();
         Assert.Equal("标签不能以 restdeck-plan= 开头（该前缀保留给 RestDeck）", s.PlanEditor.Value!.Error);
         Assert.Empty(config.Config.Plans);
@@ -102,6 +105,23 @@ public class PlanTests
         s.SavePlan();
         Assert.Null(s.PlanEditor.Value);
         Assert.Equal(["docs", "plan-123"], config.Config.Plans[0].Tags);
+    }
+
+    [Theory]
+    [InlineData("restdeck-plan=p2")]
+    [InlineData("x, restdeck-plan=p2")] // restic splits a --tag value on commas and trims the pieces
+    [InlineData(" restdeck-plan=p2")]
+    public async Task Reserved_tag_in_config_fails_the_run_before_restic(string tag)
+    {
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs") with { Tags = [tag] }, Plan("p2", "photos")]);
+
+        Assert.True(s.RunPlan("p1"));
+        await s.WhenIdle();
+
+        Assert.Empty(JobCalls(runner));
+        var t = s.Tasks.Value[0];
+        Assert.Equal(("p1", JobStatus.Failed), (t.PlanId, t.Status));
+        Assert.Contains("标签不能以 restdeck-plan= 开头（该前缀保留给 RestDeck）", t.Logs);
     }
 
     [Fact]
@@ -241,12 +261,13 @@ public class PlanTests
     [InlineData("p1,x", false)] // restic splits --tag values on commas
     [InlineData("p 1", false)]
     [InlineData("", false)]
-    public async Task Unsafe_plan_id_backs_up_but_skips_the_forget(string id, bool duplicate)
+    [InlineData(null, false)]   // a plan block without "id" in config.json loads with a null id; its card passes that null
+    public async Task Unsafe_plan_id_backs_up_but_skips_the_forget(string? id, bool duplicate)
     {
-        PlanConfig[] plans = duplicate ? [Plan(id, "docs"), Plan(id, "copy", paths: ["/copy"])] : [Plan(id, "docs")];
+        PlanConfig[] plans = duplicate ? [Plan(id!, "docs"), Plan(id!, "copy", paths: ["/copy"])] : [Plan(id!, "docs")];
         var (s, runner, _) = Create([R1], plans);
 
-        Assert.True(s.RunPlan(id));
+        Assert.True(s.RunPlan(id!));
         await s.WhenIdle();
 
         Assert.Equal(["backup"], JobCalls(runner).Select(c => c.Args[2]));
@@ -444,7 +465,7 @@ public class PlanTests
     public async Task Policy_prune_skips_unsafe_plan_ids_and_goes_on()
     {
         var (s, runner, _) = Create([R1],
-            [Plan("p1", "docs"), Plan("a,b", "bad"), Plan("p3", "dup-1"), Plan("p3", "dup-2"), Plan("p2", "photos")]);
+            [Plan("p1", "docs"), Plan("a,b", "bad"), Plan("p3", "dup-1"), Plan("p3", "dup-2"), Plan(null!, "no-id"), Plan("p2", "photos")]);
         s.SelectedRepo.Value = "r1";
 
         s.RunPolicyPrune();
@@ -461,6 +482,7 @@ public class PlanTests
         Assert.Contains("计划 bad 的 ID 无效或重复，已跳过保留策略清理", t.Logs);
         Assert.Contains("计划 dup-1 的 ID 无效或重复，已跳过保留策略清理", t.Logs);
         Assert.Contains("计划 dup-2 的 ID 无效或重复，已跳过保留策略清理", t.Logs);
+        Assert.Contains("计划 no-id 的 ID 无效或重复，已跳过保留策略清理", t.Logs);
     }
 
     [Fact]

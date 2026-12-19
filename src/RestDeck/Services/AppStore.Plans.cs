@@ -138,10 +138,7 @@ public sealed partial class AppStore
         if (plan.Name.Length == 0) return "请填写计划名称";
         if (_config.Plans.Any(p => p.Id != plan.Id && string.Equals(p.Name, plan.Name, StringComparison.OrdinalIgnoreCase))) return "计划名称已存在";
         if (_config.Repos.All(r => r.Id != plan.Repo)) return "请选择目标仓库";
-        if (PathError(plan.Paths) is { } pathError) return pathError;
-        // A user tag with the plan prefix would put this plan's snapshots under another plan's retention policy.
-        if (plan.Tags.Any(t => t.StartsWith(PlanTagPrefix, StringComparison.Ordinal))) return "标签不能以 restdeck-plan= 开头（该前缀保留给 RestDeck）";
-        return null;
+        return PathError(plan.Paths) ?? TagError(plan.Tags);
     }
 
     /// <summary>restic stores a relative path as given, which later restores cannot match: only absolute and <c>~/</c> paths are accepted.</summary>
@@ -150,6 +147,15 @@ public sealed partial class AppStore
         if (paths.Count == 0) return "请至少填写一个源路径";
         return paths.FirstOrDefault(p => !ResticCli.IsUsablePath(p)) is { } bad ? $"源路径必须是绝对路径或以 ~/ 开头：{bad}" : null;
     }
+
+    /// <summary>
+    /// The plan prefix is reserved: a user tag carrying it would put this plan's snapshots under another plan's retention
+    /// policy. restic splits a <c>--tag</c> value on commas and trims the pieces, so every piece is checked.
+    /// </summary>
+    static string? TagError(IReadOnlyList<string> tags) =>
+        tags.SelectMany(t => t.Split(',')).Any(t => t.Trim().StartsWith(PlanTagPrefix, StringComparison.Ordinal))
+            ? "标签不能以 restdeck-plan= 开头（该前缀保留给 RestDeck）"
+            : null;
 
     /// <summary>
     /// After confirmation, removes the plan from the config and drops its queued runs. Its snapshots stay in the repo,
@@ -187,10 +193,11 @@ public sealed partial class AppStore
 
     /// <summary>
     /// True when the plan's id can scope a forget to the plan's own snapshots. restic splits <c>--tag</c> values on commas,
-    /// and two plans with one id would share one retention scope. Generated ids always pass; a hand-edited config may not.
+    /// and two plans with one id would share one retention scope. Generated ids always pass; a hand-edited config may not
+    /// (a plan without "id" loads with a null one).
     /// </summary>
     bool IsForgetScopeSafe(PlanConfig plan) =>
-        plan.Id.Length > 0 && !plan.Id.Contains(',') && !plan.Id.Any(char.IsWhiteSpace) && _config.Plans.Count(p => p.Id == plan.Id) == 1;
+        !string.IsNullOrEmpty(plan.Id) && !plan.Id.Contains(',') && !plan.Id.Any(char.IsWhiteSpace) && _config.Plans.Count(p => p.Id == plan.Id) == 1;
 
     static string UnsafeScopeMessage(PlanConfig plan) => $"计划 {plan.Name} 的 ID 无效或重复，已跳过保留策略清理";
 
@@ -221,6 +228,11 @@ public sealed partial class AppStore
         if (PathError(plan.Paths) is { } invalid) // a hand-edited config can hold paths the editor rejects
         {
             run.Log(invalid);
+            return JobStatus.Failed;
+        }
+        if (TagError(plan.Tags) is { } reserved) // and tags it rejects, which would put this plan under another plan's policy
+        {
+            run.Log(reserved);
             return JobStatus.Failed;
         }
         var repo = _config.Repos.FirstOrDefault(r => r.Id == plan.Repo) ?? throw new InvalidOperationException(RepoMissing(plan.Repo));
