@@ -16,6 +16,7 @@ public sealed class UiInteractionTests : IDisposable
 {
     readonly HeadlessPlatform _platform = new() { DefaultScale = 1 };
     readonly HeadlessWindow _window;
+    readonly Element _rootElement;
     readonly SoftwareRenderBackend _renderer = new();
     readonly ManualUIClock _clock = new();
     readonly IDisposable _session;
@@ -31,6 +32,7 @@ public sealed class UiInteractionTests : IDisposable
             HostConfiguring = host => host.Root.Clock = _clock,
         };
         _session = lifetime.Attach(new RestDeckApp { Store = _store });
+        _rootElement = lifetime.Host!.Root.RootElement;
         Frames(4);
     }
 
@@ -79,19 +81,37 @@ public sealed class UiInteractionTests : IDisposable
         Assert.Equal(uiThread, ranOn);
     }
 
+    static IEnumerable<Element> Descendants(Element element) =>
+        element.ElementChildren.SelectMany(child => Descendants(child).Prepend(child));
+
+    float FontSizeOf(string text) => Descendants(_rootElement).OfType<TextElement>()
+        .Single(element => element.TextContent == text).ComputedStyle!.FontSize;
+
+    [Fact]
+    public void App_typography_uses_the_default_and_minimum_sizes()
+    {
+        Assert.Equal(15f, _rootElement.ElementChildren[0].ComputedStyle!.FontSize);
+        Assert.Equal(14f, FontSizeOf("备份计划"));
+        Assert.Equal(15f, FontSizeOf("Plans"));
+        Assert.Equal(14f, FontSizeOf("当前仓库上下文"));
+        Assert.Equal(14f, FontSizeOf("原始扫描数据量 vs. 实际去重写入仓库体积"));
+        var search = Assert.Single(Descendants(_rootElement).OfType<InputElement>());
+        Assert.True(search.ComputedStyle!.FontSize >= 14f);
+    }
+
     [Fact]
     public void Sidebar_nav_switches_view()
     {
-        Click(60, 170);   // "备份计划"
+        Click(60, 186);   // "备份计划"
         Assert.Equal(ViewIds.Plans, _store.CurrentView.Value);
-        Click(60, 260);   // "任务与日志"
+        Click(60, 296);   // "任务与日志"
         Assert.Equal(ViewIds.Tasks, _store.CurrentView.Value);
     }
 
     [Fact]
     public void Sidebar_global_excludes_item_opens_its_page()
     {
-        Click(60, 323);   // sidebar "全局设置 → 全局排除规则"
+        Click(60, 371);   // sidebar "全局设置 → 全局排除规则"
         Assert.Equal(ViewIds.Excludes, _store.CurrentView.Value);
     }
 

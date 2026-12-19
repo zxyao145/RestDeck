@@ -69,9 +69,9 @@
     static readonly TableColumn[] Columns =
     [
         new("名称", "name", Sortable: false),
-        new("权限", "perm", Sortable: false, Width: "104px"),
+        new("权限", "perm", Sortable: false, Width: "116px"),
         new("大小", "size", AlignRight: true, Sortable: false, Width: "100px"),
-        new("修改时间", "mtime", AlignRight: true, Sortable: false, Width: "150px"),
+        new("修改时间", "mtime", AlignRight: true, Sortable: false, Width: "168px"),
     ];
 
     BreadcrumbItem[] Crumbs(string current) => ResticCli.Breadcrumbs(current)

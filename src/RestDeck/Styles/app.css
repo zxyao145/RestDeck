@@ -35,3 +35,17 @@
   --font-sans: "Inter", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+
+@theme {
+  --text-xs: 14px;
+}
+
+/* RestDeck and Arc both use fixed-size utilities below the app's 14px minimum. */
+@layer utilities {
+  .text-\[10px\],
+  .text-\[11px\],
+  .text-\[12px\],
+  .text-\[13px\] {
+    font-size: var(--text-xs);
+  }
+}

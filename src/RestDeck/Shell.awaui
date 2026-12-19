@@ -1,5 +1,5 @@
 @* App shell: 220px sidebar + 48px header + restic-missing alert + live job banner + scrollable view, plus dialogs/drawer/toasts. *@
-<div class="flex h-full w-full overflow-hidden bg-background font-sans text-[13px] text-foreground">
+<div class="flex h-full w-full overflow-hidden bg-background font-sans text-[15px] text-foreground">
     <AppSidebar Store="@Store" />
 
     <div class="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
