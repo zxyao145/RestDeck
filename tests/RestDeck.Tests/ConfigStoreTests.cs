@@ -1,12 +1,9 @@
 using System.Net;
-using System.Runtime.Versioning;
 using RestDeck.Models;
 using RestDeck.Services;
 
 namespace RestDeck.Tests;
 
-[SupportedOSPlatform("macos")]
-[SupportedOSPlatform("linux")]
 public class ConfigStoreTests : IDisposable
 {
     readonly string _dir = Path.Combine(Path.GetTempPath(), "restdeck-cfg-" + Guid.NewGuid().ToString("N"));
@@ -32,6 +29,20 @@ public class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void First_load_pins_host_to_disk_and_persisted_host_wins()
+    {
+        var first = new FileConfigStore(_dir).LoadConfig();
+        Assert.Null(first.Warning);
+        string path = Path.Combine(_dir, "config.json");
+        Assert.True(File.Exists(path));
+        Assert.Contains(first.Config.Host, File.ReadAllText(path));
+        AssertPrivateModes();
+
+        File.WriteAllText(path, File.ReadAllText(path).Replace(first.Config.Host, "pinned-host"));
+        Assert.Equal("pinned-host", new FileConfigStore(_dir).LoadConfig().Config.Host);
+    }
+
+    [Fact]
     public void Round_trip_and_permissions()
     {
         var store = new FileConfigStore(_dir);
@@ -48,6 +59,12 @@ public class ConfigStoreTests : IDisposable
         Assert.Equivalent(config.Repos, loaded.Repos);
         Assert.Equivalent(config.Plans, loaded.Plans);
         Assert.Equivalent(config.GlobalExcludes, loaded.GlobalExcludes);
+        AssertPrivateModes();
+    }
+
+    void AssertPrivateModes()
+    {
+        if (OperatingSystem.IsWindows()) return;
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(_dir, "config.json")));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_dir));
     }
@@ -55,13 +72,13 @@ public class ConfigStoreTests : IDisposable
     [Fact]
     public void Overwrite_tightens_loose_existing_permissions()
     {
+        if (OperatingSystem.IsWindows()) return;
         Directory.CreateDirectory(_dir);
         File.WriteAllText(Path.Combine(_dir, "config.json"), "{}");
         File.SetUnixFileMode(Path.Combine(_dir, "config.json"), (UnixFileMode)0x1A4); // 644
         File.SetUnixFileMode(_dir, (UnixFileMode)0x1ED); // 755
         new FileConfigStore(_dir).SaveConfig(AppConfig.Empty("h"));
-        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(_dir, "config.json")));
-        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_dir));
+        AssertPrivateModes();
     }
 
     [Fact]

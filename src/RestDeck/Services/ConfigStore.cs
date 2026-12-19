@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using RestDeck.Models;
@@ -36,8 +35,6 @@ static class ExcludeSlug
         ResticCli.PlanSlug(planName).Replace('/', '-').Replace('\\', '-');
 }
 
-[SupportedOSPlatform("macos")]
-[SupportedOSPlatform("linux")]
 public sealed class FileConfigStore(string dir) : IConfigStore
 {
     public const int MaxTasks = 200;
@@ -61,7 +58,13 @@ public sealed class FileConfigStore(string dir) : IConfigStore
     public (AppConfig Config, string? Warning) LoadConfig()
     {
         string host = Dns.GetHostName();
-        if (!File.Exists(ConfigPath)) return (AppConfig.Empty(host), null);
+        if (!File.Exists(ConfigPath))
+        {
+            // Pin the host now: hostnames drift with the network and restic snapshots are keyed by host.
+            var fresh = AppConfig.Empty(host);
+            SaveConfig(fresh);
+            return (fresh, null);
+        }
         try
         {
             var c = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), Json)
@@ -137,6 +140,11 @@ public sealed class FileConfigStore(string dir) : IConfigStore
 
     static void EnsureDir(string path)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(path);
+            return;
+        }
         Directory.CreateDirectory(path, DirMode);
         File.SetUnixFileMode(path, DirMode); // CreateDirectory's mode is umask-filtered and ignored for existing dirs
     }
@@ -146,17 +154,16 @@ public sealed class FileConfigStore(string dir) : IConfigStore
         EnsureDir(dir);
         EnsureDir(Path.GetDirectoryName(path)!);
         string tmp = path + ".tmp";
-        using (var fs = new FileStream(tmp, new FileStreamOptions
-               {
-                   Mode = System.IO.FileMode.Create, Access = FileAccess.Write, UnixCreateMode = FileBits,
-               }))
+        var options = new FileStreamOptions { Mode = System.IO.FileMode.Create, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = FileBits;
+        using (var fs = new FileStream(tmp, options))
         {
-            File.SetUnixFileMode(tmp, FileBits); // Create over a stale tmp keeps its old mode
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tmp, FileBits); // Create over a stale tmp keeps its old mode
             using var w = new StreamWriter(fs);
             w.Write(content);
         }
         File.Move(tmp, path, overwrite: true);
-        File.SetUnixFileMode(path, FileBits);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, FileBits);
     }
 
     static string MoveAside(string path)
