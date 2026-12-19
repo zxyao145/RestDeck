@@ -1,11 +1,21 @@
-@* Task status pill: green "成功" or amber "运行中". *@
-@if (Status == JobStatus.Running)
+@* Task status pill. *@
+@switch (Status)
 {
-    <Badge Variant="BadgeVariant.Warning" ShowDot="true" Class="@Ui.BadgeSm">运行中</Badge>
-}
-else
-{
-    <Badge Variant="BadgeVariant.Success" ShowDot="true" Class="@Ui.BadgeSm">成功</Badge>
+    case JobStatus.Running:
+        <Badge Variant="BadgeVariant.Warning" ShowDot="true" Class="@Ui.BadgeSm">运行中</Badge>
+        break;
+    case JobStatus.Success:
+        <Badge Variant="BadgeVariant.Success" ShowDot="true" Class="@Ui.BadgeSm">成功</Badge>
+        break;
+    case JobStatus.Warning:
+        <Badge Variant="BadgeVariant.Warning" ShowDot="true" Class="@Ui.BadgeSm">有警告</Badge>
+        break;
+    case JobStatus.Failed:
+        <Badge Variant="BadgeVariant.Danger" ShowDot="true" Class="@Ui.BadgeSm">失败</Badge>
+        break;
+    default:
+        <Badge Variant="BadgeVariant.Secondary" ShowDot="true" Class="@Ui.BadgeSm">已停止</Badge>
+        break;
 }
 
 @code {

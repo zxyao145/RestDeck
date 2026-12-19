@@ -18,7 +18,7 @@
                 <UIButton @key="t.Id" Class="@(isSel ? ItemSelected : ItemIdle)" OnClick="@(_ => Store.SelectedTaskId.Value = t.Id)">
                     <div class="mb-1 flex w-full items-center justify-between">
                         <div class="flex items-center gap-1.5">
-                            <div class="@(t.Status == JobStatus.Running ? DotRunning : DotOk)"></div>
+                            <div class="@DotClass(t.Status)"></div>
                             <text class="font-mono text-[11px] font-semibold">@t.Type</text>
                         </div>
                         <text class="font-mono text-[10px] text-muted tabular-nums">@t.Duration</text>
@@ -68,6 +68,18 @@
     const string ItemIdle = ItemBase + " hover:bg-surface-muted/60";
     const string DotOk = "size-1.5 rounded-full bg-success";
     const string DotRunning = "size-1.5 animate-pulse rounded-full bg-warning";
+    const string DotWarning = "size-1.5 rounded-full bg-warning";
+    const string DotFailed = "size-1.5 rounded-full bg-danger";
+    const string DotStopped = "size-1.5 rounded-full bg-muted";
+
+    static string DotClass(JobStatus s) => s switch
+    {
+        JobStatus.Running => DotRunning,
+        JobStatus.Success => DotOk,
+        JobStatus.Warning => DotWarning,
+        JobStatus.Failed => DotFailed,
+        _ => DotStopped,
+    };
 
     static string TimeOfDay(string time) => time.Split(' ') is [_, var hms, ..] ? hms : time;
 }

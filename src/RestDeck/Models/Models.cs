@@ -15,7 +15,10 @@ public sealed record Repository(
     double DedupSizeGB,
     double DedupRatio,
     int SnapshotsCount,
-    string LastCheck)
+    string LastCheck,
+    double UncompressedGB = 0,
+    string? Error = null,
+    bool Loading = false)
 {
     public string SearchText => string.Join(' ', Id, Name, Label, Type, Uri, Encryption, Compression, LastCheck).ToLowerInvariant();
 }
@@ -48,14 +51,15 @@ public sealed record Snapshot(
     string Host,
     IReadOnlyList<string> Paths,
     IReadOnlyList<string> Tags,
-    string Size)
+    string Size,
+    long? ProcessedBytes = null)
 {
     public string SearchText => string.Join(' ', Id, Repo, Time, Host, string.Join(' ', Paths), string.Join(' ', Tags), Size).ToLowerInvariant();
 }
 
-public enum JobStatus { Running, Success }
+public enum JobStatus { Running, Success, Warning, Failed, Cancelled }
 
-public sealed record TaskStats(int FilesNew, int FilesChanged, int FilesUnchanged, int Dirs, string DataAdded, string Processed);
+public sealed record TaskStats(int FilesNew, int FilesChanged, int FilesUnchanged, int Dirs, string DataAdded, string Processed, long ProcessedBytes = 0, long AddedPackedBytes = 0);
 
 public sealed record TaskRecord(
     string Id,
@@ -68,7 +72,8 @@ public sealed record TaskRecord(
     string DataAdded,
     string Command,
     TaskStats Stats,
-    string Logs)
+    string Logs,
+    string? PlanId = null)
 {
     public string SearchText => string.Join(' ', Id, Type, Plan, Repo, Time, Duration, DataAdded, Command, Logs).ToLowerInvariant();
 }
