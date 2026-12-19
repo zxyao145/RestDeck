@@ -27,6 +27,13 @@ public class OverviewTests
     static readonly DateTimeOffset Now = Local(2026, 12, 19, 12, 0);
 
     [Fact]
+    public void Overview_tolerates_a_plan_with_a_null_id()
+    {
+        var (s, _, _, _) = StoreFactory.Create(new AppConfig("h", null, [R1], [Plan(null!)], []), null, () => Now);
+        Assert.Equal("1 / 1", s.Overview().PlanHealthValue);
+    }
+
+    [Fact]
     public void Overview_with_no_data()
     {
         var (s, _, _, _) = StoreFactory.Create(AppConfig.Empty("h"), null, () => Now);

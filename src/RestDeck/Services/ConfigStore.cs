@@ -69,18 +69,32 @@ public sealed class FileConfigStore(string dir) : IConfigStore
         {
             var c = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), Json)
                     ?? throw new JsonException("config is null");
+            // A hand-edited file may leave out or null any field: strings become "", null list items are dropped.
             return (c with
             {
                 Host = string.IsNullOrEmpty(c.Host) ? host : c.Host,
-                Repos = c.Repos ?? [],
-                Plans = (c.Plans ?? []).Select(p => p with
+                Repos = (c.Repos ?? []).OfType<RepoConfig>().Select(r => r with
                 {
-                    Paths = p.Paths ?? [],
-                    Excludes = p.Excludes ?? [],
-                    Tags = p.Tags ?? [],
+                    Id = r.Id ?? "",
+                    Type = r.Type ?? "",
+                    Uri = r.Uri ?? "",
+                    Password = r.Password ?? "",
+                    AccessKeyId = r.AccessKeyId ?? "",
+                    SecretAccessKey = r.SecretAccessKey ?? "",
+                    SshKeyPath = r.SshKeyPath ?? "",
+                }).ToList(),
+                Plans = (c.Plans ?? []).OfType<PlanConfig>().Select(p => p with
+                {
+                    Id = p.Id ?? "",
+                    Name = p.Name ?? "",
+                    Repo = p.Repo ?? "",
+                    Cron = p.Cron ?? "",
+                    Paths = Items(p.Paths),
+                    Excludes = Items(p.Excludes),
+                    Tags = Items(p.Tags),
                     Retention = p.Retention ?? new Retention(0, 0, 0, 0),
                 }).ToList(),
-                GlobalExcludes = c.GlobalExcludes ?? [],
+                GlobalExcludes = Items(c.GlobalExcludes),
             }, null);
         }
         catch (JsonException)
@@ -89,6 +103,8 @@ public sealed class FileConfigStore(string dir) : IConfigStore
         }
     }
 
+    static List<string> Items(IReadOnlyList<string>? list) => (list ?? []).OfType<string>().ToList();
+
     public void SaveConfig(AppConfig config) => WriteAtomic(ConfigPath, JsonSerializer.Serialize(config, Json));
 
     public IReadOnlyList<TaskRecord> LoadTasks()
@@ -96,8 +112,23 @@ public sealed class FileConfigStore(string dir) : IConfigStore
         if (!File.Exists(TasksPath)) return [];
         try
         {
-            return JsonSerializer.Deserialize<List<TaskRecord>>(File.ReadAllText(TasksPath), Json)
-                   ?? throw new JsonException("tasks is null");
+            var tasks = JsonSerializer.Deserialize<List<TaskRecord>>(File.ReadAllText(TasksPath), Json)
+                        ?? throw new JsonException("tasks is null");
+            return tasks.OfType<TaskRecord>().Select(t => t with
+            {
+                Id = t.Id ?? "",
+                Type = t.Type ?? "",
+                Plan = t.Plan ?? "",
+                Repo = t.Repo ?? "",
+                Time = t.Time ?? "",
+                Duration = t.Duration ?? "",
+                DataAdded = t.DataAdded ?? "",
+                Command = t.Command ?? "",
+                Logs = t.Logs ?? "",
+                Stats = t.Stats is { } stats
+                    ? stats with { DataAdded = stats.DataAdded ?? "", Processed = stats.Processed ?? "" }
+                    : new TaskStats(0, 0, 0, 0, "", ""),
+            }).ToList();
         }
         catch (JsonException)
         {

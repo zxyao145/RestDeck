@@ -117,6 +117,59 @@ public class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void Plan_without_id_loads_and_the_overview_renders()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"),
+            """{"host":"h","repos":[{"id":"r","type":"Local","uri":"/x","password":"p"}],"plans":[{"name":"n","repo":"r","paths":["/a"],"cron":"0 2 * * *","retention":{"last":1,"daily":0,"weekly":0,"monthly":0}}]}""");
+        var config = new FileConfigStore(_dir);
+        Assert.Equal("", config.LoadConfig().Config.Plans[0].Id);
+
+        AwAUI.UI.Reactive.CurrentThreadDispatcher = null; // see StoreFactory
+        var store = new AppStore(config, new FakeResticRunner());
+        store.Start();
+        var overview = store.Overview();
+        Assert.Equal("1 / 1", overview.PlanHealthValue);
+    }
+
+    [Fact]
+    public void Null_strings_become_empty_and_null_list_items_are_dropped()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"),
+            """
+            {"host":"h","repos":[{"id":null,"type":null,"uri":null,"password":null,"accessKeyId":null,"secretAccessKey":null,"sshKeyPath":null}],
+             "plans":[{"id":"p1","name":null,"repo":null,"paths":["/a",null],"excludes":[null,"*.tmp"],"cron":null,"tags":[null]}],
+             "globalExcludes":[null,".DS_Store"]}
+            """);
+        var cfg = new FileConfigStore(_dir).LoadConfig().Config;
+
+        var repo = Assert.Single(cfg.Repos);
+        Assert.Equal(new RepoConfig("", "", "", "", "", "", ""), repo);
+        var plan = Assert.Single(cfg.Plans);
+        Assert.Equal(("p1", "", "", ""), (plan.Id, plan.Name, plan.Repo, plan.Cron));
+        Assert.Equal(["/a"], plan.Paths);
+        Assert.Equal(["*.tmp"], plan.Excludes);
+        Assert.Empty(plan.Tags);
+        Assert.Equal([".DS_Store"], cfg.GlobalExcludes);
+    }
+
+    [Fact]
+    public void Task_with_null_fields_loads_and_saves()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "tasks.json"),
+            """[{"id":"t1","type":"backup","plan":"p","repo":"r","status":"Success","time":null,"duration":"1s","dataAdded":null,"command":null,"stats":null,"logs":null}]""");
+        var store = new FileConfigStore(_dir);
+
+        var task = Assert.Single(store.LoadTasks());
+        Assert.Equal(("", "", "", ""), (task.Time, task.DataAdded, task.Command, task.Logs));
+        Assert.Equal(new TaskStats(0, 0, 0, 0, "", ""), task.Stats);
+        store.SaveTasks([task]);
+        Assert.Equal("", Assert.Single(store.LoadTasks()).Logs);
+    }
+
+    [Fact]
     public void Tasks_round_trip_with_status_as_string()
     {
         var store = new FileConfigStore(_dir);

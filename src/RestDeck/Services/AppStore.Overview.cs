@@ -39,7 +39,7 @@ public sealed partial class AppStore
         if (snapshotTimes.Count > 0) latest = Fmt.Relative(snapshotTimes.Max(), now);
 
         int unhealthy = plans.Count(p => p.Status is not ("ok" or "never"));
-        var dues = plans.Select(p => _due.TryGetValue(p.Id, out var e) ? (DateTimeOffset?)e.Due : null).OfType<DateTimeOffset>().ToList();
+        var dues = plans.Select(p => _due.TryGetValue(p.Id ?? string.Empty, out var e) ? (DateTimeOffset?)e.Due : null).OfType<DateTimeOffset>().ToList();
         string nextRun = dues.Count > 0 ? dues.Min().ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) : "无";
 
         var check = tasks.FirstOrDefault(t => t.Type == "check" && t.Status != JobStatus.Running);
