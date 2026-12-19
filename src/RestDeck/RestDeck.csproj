@@ -6,6 +6,8 @@
     <RootNamespace>RestDeck</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <!-- NativeExitHook passes an [UnmanagedCallersOnly] function pointer to atexit. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
     <AwAUIVersion>0.2.26</AwAUIVersion>
     <ArcVersion>0.1.17</ArcVersion>

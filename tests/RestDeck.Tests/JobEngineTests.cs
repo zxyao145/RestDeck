@@ -208,6 +208,50 @@ public class JobEngineTests
         Assert.Equal(JobStatus.Cancelled, s.Tasks.Value[0].Status);
     }
 
+    /// <summary>Grants UI access to the thread that created it only, and never runs what is posted: a run loop that has stopped.</summary>
+    sealed class StoppedUiDispatcher : AwAUI.Threading.IDispatcher
+    {
+        readonly int _uiThread = Environment.CurrentManagedThreadId;
+        public bool CheckAccess() => Environment.CurrentManagedThreadId == _uiThread;
+        public void Post(Action action) { }
+    }
+
+    [Fact]
+    public async Task Shutdown_from_the_native_exit_hook_still_saves_the_job_as_cancelled()
+    {
+        // In exit() the hook runs as a new managed thread, so AwAUI posts its State writes to the stopped run loop.
+        AwAUI.UI.Reactive.CurrentThreadDispatcher = new StoppedUiDispatcher();
+        try
+        {
+            var config = new MemoryConfigStore(new AppConfig("host-a", null, [R1], [], []));
+            var runner = new FakeResticRunner();
+            var s = new AppStore(config, runner) { UiPost = _ => { } };
+            s.Start();
+            runner.Hold = true;
+            Assert.True(s.RunJob("check", "Repository Check", "r1"));
+
+            await Task.Run(s.Shutdown).WaitAsync(TimeSpan.FromSeconds(15));
+
+            Assert.Equal(("check", JobStatus.Cancelled), (config.Tasks[0].Type, config.Tasks[0].Status));
+        }
+        finally { AwAUI.UI.Reactive.CurrentThreadDispatcher = null; }
+    }
+
+    [Fact]
+    public void Shutdown_runs_once()
+    {
+        // Closing the window runs it from OnExit, then again from the native exit hook.
+        var (s, runner, config) = Create();
+        runner.Hold = true;
+        Assert.True(s.RunJob("check", "Repository Check", "r1"));
+        s.Shutdown();
+        Assert.Equal(JobStatus.Cancelled, config.Tasks[0].Status);
+
+        config.SaveTasks([]);
+        s.Shutdown();
+        Assert.Empty(config.Tasks);
+    }
+
     [Fact]
     public void Shutdown_without_a_job_writes_nothing()
     {

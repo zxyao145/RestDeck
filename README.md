@@ -30,7 +30,7 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 - **完全磁盘访问权限**：备份 `~/Documents`、`~/Desktop`、照片库等目录时，macOS 要求给启动 RestDeck 的程序（例如终端）授予"完全磁盘访问权限"。RestDeck 不会申请该权限；缺少权限时 restic 报出的 `operation not permitted` 会完整显示在任务日志里。部分文件读不到时备份以"有警告"结束，并跳过本次保留策略清理。
 - **定时计划只在程序打开期间执行**：关闭窗口后不再执行；错过的执行时间点（睡眠或程序未打开期间）不补跑。
 - **restic 查找顺序**：`config.json` 中的 `resticPath` → `PATH` → `/opt/homebrew/bin/restic` → `/usr/local/bin/restic`。从 Finder 启动时 `PATH` 很短，靠后两项兜底。
-- **退出**：有任务在运行时关闭窗口，会先向 restic 发送 SIGINT，最多等 10 秒，再把该任务记为"已停止"。
+- **退出**：关闭窗口和退出程序（Cmd+Q、程序坞中的"退出"、注销或关机）处理相同：有任务在运行时，先向 restic 发送 SIGINT，最多等 10 秒让它退出并释放仓库锁，再把该任务记为"已停止"；排队中的任务不再执行。restic 10 秒内仍未退出时程序照常结束，仓库可能残留锁，可在「仓库管理」中执行 Unlock。
 
 ## 结构
 
@@ -52,7 +52,7 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 | `src/RestDeck/Services/MockData.cs`、`DemoResticRunner.cs` | 设计稿示例数据与假 restic，只供 Preview 工具和测试使用 |
 | `src/RestDeck/Ui.cs` | 复用的 Tailwind 类名常量（Arc 语义 token） |
 | `src/RestDeck/Fonts/` | Inter、JetBrains Mono 静态 TTF（OFL） |
-| `tests/RestDeck.Tests/` | 单元测试、headless 交互测试；`ResticRunnerTests`、`EndToEndTests` 在临时目录里调用真实 restic |
+| `tests/RestDeck.Tests/` | 单元测试、headless 交互测试；`ResticRunnerTests`、`EndToEndTests`、`QuitHookTests` 在临时目录里调用真实 restic（`QuitHookTests` 把测试程序集作为子进程运行，在备份途中调用 `exit()`，模拟 Cmd+Q） |
 | `tools/RestDeck.Preview/` | 无窗口截图工具 |
 
 ## 排除规则

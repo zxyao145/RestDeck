@@ -22,12 +22,13 @@ public sealed partial class AppStore
     const string BusyMessage = "已有任务正在执行中，请稍候";
     static readonly TimeSpan ShutdownWait = TimeSpan.FromSeconds(10);
 
-    // _active, _queue, _idle and _lastTaskMs are guarded by _jobLock: in tests (UiPost null) jobs finish on pool threads.
+    // _active, _queue, _idle, _lastTaskMs and _shutDown are guarded by _jobLock: in tests (UiPost null) jobs finish on pool threads.
     readonly Lock _jobLock = new();
     readonly Queue<(JobSpec Spec, string TaskId)> _queue = new();
     JobRun? _active;
     TaskCompletionSource? _idle;
     long _lastTaskMs;
+    bool _shutDown;
 
     /// <summary>Scheduled jobs waiting behind the running one.</summary>
     public State<int> QueueLength { get; } = new(0);
@@ -127,15 +128,17 @@ public sealed partial class AppStore
     }
 
     /// <summary>
-    /// For app exit, on the UI thread: drops the queue, stops the running job (SIGINT) and waits up to 10 s for its restic
-    /// process to exit, then records the job as Cancelled and saves the history. It cannot wait for the job's own finish,
-    /// which is posted to this same thread. Never throws.
+    /// For app exit, from OnExit or the native exit hook: drops the queue, stops the running job (SIGINT) and waits up to
+    /// 10 s for its restic process to exit, then records the job as Cancelled and saves the history. It cannot wait for the
+    /// job's own finish, which is posted to the UI thread. Runs once; later calls do nothing. Never throws.
     /// </summary>
     public void Shutdown()
     {
         JobRun? run;
         lock (_jobLock)
         {
+            if (_shutDown) return;
+            _shutDown = true;
             run = _active;
             _queue.Clear();
             QueueLength.Value = 0;
@@ -148,8 +151,12 @@ public sealed partial class AppStore
             run.LastCall?.Wait(ShutdownWait);
         }
         catch (Exception) { } // restic's outcome no longer changes what is recorded
-        UpdateTask(run.TaskId, t => t with { Status = JobStatus.Cancelled, Duration = Fmt.Duration(_now() - run.StartedAt) });
-        SaveTaskHistory();
+        // From the exit hook, State writes are only posted (see NativeExitHook): save the list built here, not Tasks.
+        var tasks = Tasks.Peek().Select(t => t.Id == run.TaskId
+            ? t with { Status = JobStatus.Cancelled, Duration = Fmt.Duration(_now() - run.StartedAt) }
+            : t).ToArray();
+        Tasks.Value = tasks;
+        SaveTaskHistory(tasks);
     }
 
     /// <summary>Task ids are <c>task-&lt;unix ms&gt;</c>, bumped when two jobs are enqueued in the same millisecond.</summary>
@@ -178,9 +185,9 @@ public sealed partial class AppStore
     }
 
     /// <summary>A failed write must not throw out of Begin/Finish, or the engine would stay busy forever.</summary>
-    void SaveTaskHistory()
+    void SaveTaskHistory(IReadOnlyList<TaskRecord>? tasks = null)
     {
-        try { _configStore.SaveTasks(Tasks.Peek()); }
+        try { _configStore.SaveTasks(tasks ?? Tasks.Peek()); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Toast($"任务历史保存失败：{e.Message}", ToastTone.Amber);

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.Desktop;
@@ -82,6 +83,7 @@ public sealed class RestDeckApp : Application
         switch (Lifetime)
         {
             case DesktopApplicationLifetime desktop:
+                if (OperatingSystem.IsMacOS()) NativeExitHook.Register(store.Shutdown); // before Start launches any restic
                 desktop.MainWindow = new Window(new WindowOptions
                 {
                     Title = "ResticUI — Restic 备份管理控制台",
@@ -100,8 +102,42 @@ public sealed class RestDeckApp : Application
         }
     }
 
-    /// <summary>Stops a running job (SIGINT, so restic releases its lock) and records it as cancelled before the process ends.</summary>
+    /// <summary>
+    /// Closing the window ends here: stops a running job (SIGINT, so restic releases its lock) and records it as cancelled
+    /// before the process ends. Quitting (Cmd+Q, Dock, logout) skips this; <see cref="NativeExitHook"/> covers it.
+    /// </summary>
     public override void OnExit(int exitCode) => _store?.Shutdown();
+}
+
+/// <summary>
+/// Runs an action inside native <c>exit()</c>. AppKit's <c>terminate:</c> (Cmd+Q, Dock Quit, logout) calls <c>exit()</c>
+/// from the run loop, so <see cref="RestDeckApp.OnExit"/> never runs, and .NET raises no ProcessExit for a native exit.
+/// atexit handlers run last-registered first, so this one runs before the runtime's own. The action may also run after
+/// OnExit (closing the window ends in <c>exit()</c> too), so it must be idempotent. macOS destroys the main thread's
+/// thread-locals before atexit handlers run: the action runs as a new managed thread, which AwAUI's dispatcher does not
+/// treat as the UI thread, so its State writes are posted to a run loop that never runs again.
+/// </summary>
+internal static class NativeExitHook
+{
+    static Action? s_action;
+
+    [DllImport("libc")]
+    static extern unsafe int atexit(delegate* unmanaged<void> callback);
+
+    /// <summary>Call once per process; the action is held for the life of the process.</summary>
+    public static unsafe void Register(Action action)
+    {
+        if (s_action is not null) throw new InvalidOperationException("NativeExitHook is already registered.");
+        s_action = action;
+        atexit(&OnNativeExit);
+    }
+
+    [UnmanagedCallersOnly]
+    static void OnNativeExit()
+    {
+        try { s_action?.Invoke(); }
+        catch (Exception) { } // an exception escaping here would abort the process instead of letting it exit
+    }
 }
 
 /// <summary>What a second instance shows instead of the console while another one holds the config dir; closing it exits.</summary>
