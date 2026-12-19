@@ -14,7 +14,11 @@ public sealed class FakeResticRunner : IResticRunner
     public List<(ResticCall Call, RepoConfig Repo)> Calls { get; } = [];
     public Func<ResticCall, FakeReply> Respond { get; set; } = _ => new FakeReply();
 
-    /// <summary>When true, each call waits for one <see cref="Release"/> (or cancellation, which ends it with exit 130).</summary>
+    /// <summary>
+    /// When true, each call waits for one <see cref="Release"/> (or cancellation, which ends it with exit 130).
+    /// A released or cancelled call resumes on a thread-pool thread, so with <c>UiPost</c> null the store's state
+    /// changes happen there: <c>await store.WhenIdle()</c> before asserting.
+    /// </summary>
     public bool Hold { get; set; }
 
     /// <summary>Lets one held call proceed; a release with no call waiting is kept for the next one.</summary>

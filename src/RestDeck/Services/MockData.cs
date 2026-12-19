@@ -97,14 +97,6 @@ public static class MockData
         ("12/17", 89, 19), ("12/18", 94, 20), ("12/19", 98, 21),
     ];
 
-    public static readonly IReadOnlyList<string> SampleFiles =
-    [
-        "/var/lib/docker/volumes/pgdata/_data/base/16384/2619",
-        "/etc/nginx/sites-enabled/api.example.com.conf",
-        "/var/backups/postgres/prod_all_2026-12-19.sql.gz",
-        "/Users/dev/projects/restic-ui/index.html",
-    ];
-
     static FsEntry Dir(string name, string perm, string mtime) => new(name, true, perm, "-", mtime);
     static FsEntry File(string name, string perm, string size, string mtime) => new(name, false, perm, size, mtime);
 

@@ -1,0 +1,352 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using AwAUI.UI;
+using RestDeck.Models;
+
+namespace RestDeck.Services;
+
+/// <summary>
+/// One job for the queue. <see cref="Body"/> runs restic through its <see cref="JobRun"/> and returns the final status;
+/// it starts on the enqueuing thread and, after its first await, continues on the thread pool.
+/// </summary>
+internal sealed record JobSpec(string Type, string PlanName, string RepoId, string? PlanId, Func<JobRun, Task<JobStatus>> Body);
+
+public sealed partial class AppStore
+{
+    const string BusyMessage = "已有任务正在执行中，请稍候";
+
+    // _active, _queue, _idle and _lastTaskMs are guarded by _jobLock: in tests (UiPost null) jobs finish on pool threads.
+    readonly Lock _jobLock = new();
+    readonly Queue<(JobSpec Spec, string TaskId)> _queue = new();
+    JobRun? _active;
+    TaskCompletionSource? _idle;
+    long _lastTaskMs;
+
+    /// <summary>Scheduled jobs waiting behind the running one.</summary>
+    public State<int> QueueLength { get; } = new(0);
+
+    /// <summary>Completes once no job is running or queued.</summary>
+    public Task WhenIdle()
+    {
+        lock (_jobLock) return _idle?.Task ?? Task.CompletedTask;
+    }
+
+    /// <summary>Runs <c>restic &lt;type&gt;</c> (split on spaces) on the repo as a manual job; false when busy or restic is missing.</summary>
+    public bool RunJob(string type, string planName, string repoId)
+    {
+        var repo = _config.Repos.FirstOrDefault(r => r.Id == repoId);
+        return EnqueueJob(new JobSpec(type, planName, repoId, null, async run =>
+        {
+            var args = ResticCli.RepoArgs(repo ?? throw new InvalidOperationException(RepoMissing(repoId)), ResticCli.Home);
+            var result = await run.Restic(ResticCli.Call(args, type.Split(' ')), json: false);
+            return StatusForExit(result.ExitCode);
+        }), scheduled: false);
+    }
+
+    /// <summary>The job status for a restic exit code; every job body maps its result through this.</summary>
+    internal static JobStatus StatusForExit(int exitCode) => exitCode switch
+    {
+        ResticExit.Ok => JobStatus.Success,
+        ResticExit.Incomplete => JobStatus.Warning,
+        ResticExit.Interrupted => JobStatus.Cancelled,
+        _ => JobStatus.Failed,
+    };
+
+    internal static string RepoMissing(string repoId) => $"仓库 {repoId} 不存在";
+
+    /// <summary>
+    /// Starts the job now, or queues it behind the running one when <paramref name="scheduled"/>;
+    /// a manual job while busy is refused with a toast. Call on the UI thread.
+    /// </summary>
+    internal bool EnqueueJob(JobSpec spec, bool scheduled)
+    {
+        if (!_runner.IsAvailable)
+        {
+            Toast(ResticMissingMessage, ToastTone.Amber);
+            return false;
+        }
+
+        JobRun run;
+        lock (_jobLock)
+        {
+            if (_active is not null && !scheduled)
+            {
+                Toast(BusyMessage, ToastTone.Amber);
+                return false;
+            }
+            string taskId = NextTaskId();
+            if (_active is not null)
+            {
+                _queue.Enqueue((spec, taskId));
+                QueueLength.Value = _queue.Count;
+                return true;
+            }
+            _active = run = NewRun(spec, taskId);
+            _idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        Begin(spec, run);
+        return true;
+    }
+
+    /// <summary>Asks restic to stop (SIGINT) and shows "正在停止..." until it exits. Queued jobs still run afterwards.</summary>
+    public void StopActiveJob()
+    {
+        JobRun? run;
+        lock (_jobLock) run = _active;
+        if (run is null || ActiveJob.Peek() is not { Stopping: false } job || job.TaskId != run.TaskId) return;
+        ActiveJob.Value = job with { Stopping = true };
+        run.Stop();
+    }
+
+    /// <summary>Task ids are <c>task-&lt;unix ms&gt;</c>, bumped when two jobs are enqueued in the same millisecond.</summary>
+    string NextTaskId()
+    {
+        _lastTaskMs = Math.Max(_now().ToUnixTimeMilliseconds(), _lastTaskMs + 1);
+        return "task-" + _lastTaskMs;
+    }
+
+    JobRun NewRun(JobSpec spec, string taskId) =>
+        new(this, _runner, taskId, spec.RepoId, _config.Repos.FirstOrDefault(r => r.Id == spec.RepoId), _now());
+
+    /// <summary>Shows the job as running (on the UI thread), then starts its body.</summary>
+    void Begin(JobSpec spec, JobRun run)
+    {
+        var task = new TaskRecord(run.TaskId, spec.Type, spec.PlanName, spec.RepoId, JobStatus.Running, Fmt.LocalTime(run.StartedAt),
+            "-", "-", string.Empty, new TaskStats(0, 0, 0, 0, "-", "-"), string.Empty, spec.PlanId);
+        Reactive.Batch(() =>
+        {
+            Tasks.Value = [task, .. Tasks.Peek()];
+            SelectedTaskId.Value = run.TaskId;
+            ActiveJob.Value = new ActiveJob(run.TaskId, spec.Type, spec.PlanName, spec.RepoId, 0, string.Empty, string.Empty, Indeterminate: true);
+        });
+        SaveTaskHistory(); // a crash mid-job leaves a Running record; Start marks it failed
+        _ = Execute(spec, run);
+    }
+
+    /// <summary>A failed write must not throw out of Begin/Finish, or the engine would stay busy forever.</summary>
+    void SaveTaskHistory()
+    {
+        try { _configStore.SaveTasks(Tasks.Peek()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Toast($"任务历史保存失败：{e.Message}", ToastTone.Amber);
+        }
+    }
+
+    async Task Execute(JobSpec spec, JobRun run)
+    {
+        JobStatus status;
+        try
+        {
+            status = await StartBody(spec, run).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (run.Cancel.IsCancellationRequested)
+        {
+            status = JobStatus.Cancelled;
+        }
+        catch (Exception e)
+        {
+            run.Log(e.Message);
+            status = JobStatus.Failed;
+        }
+        Ui(() => Finish(spec, run, status));
+    }
+
+    /// <summary>
+    /// Runs the body up to its first await with no SynchronizationContext, so it resumes on the thread pool
+    /// whoever enqueued it (the UI thread has none; test threads do).
+    /// </summary>
+    static Task<JobStatus> StartBody(JobSpec spec, JobRun run)
+    {
+        var context = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(null);
+        try { return spec.Body(run); }
+        finally { SynchronizationContext.SetSynchronizationContext(context); }
+    }
+
+    /// <summary>Records the outcome, then starts the next queued job or goes idle. Runs on the UI thread.</summary>
+    void Finish(JobSpec spec, JobRun run, JobStatus status)
+    {
+        UpdateTask(run.TaskId, t => t with { Status = status, Duration = Fmt.Duration(_now() - run.StartedAt) });
+        SaveTaskHistory();
+        string head = $"{spec.Type} 任务 ({spec.PlanName})";
+        switch (status)
+        {
+            case JobStatus.Success or JobStatus.Warning: Toast($"{head} 已完成", ToastTone.Emerald); break;
+            case JobStatus.Cancelled: Toast($"{head} 已停止"); break;
+            default: Toast($"{head} 失败", ToastTone.Amber); break;
+        }
+
+        (JobSpec Spec, JobRun Run)? next = null;
+        TaskCompletionSource? idle = null;
+        lock (_jobLock)
+        {
+            if (_queue.TryDequeue(out var queued))
+            {
+                _active = NewRun(queued.Spec, queued.TaskId);
+                next = (queued.Spec, _active);
+                QueueLength.Value = _queue.Count;
+            }
+            else
+            {
+                _active = null;
+                ActiveJob.Value = null;
+                (idle, _idle) = (_idle, null);
+            }
+        }
+        if (next is { } n) Begin(n.Spec, n.Run);
+        idle?.TrySetResult(); // last, so WhenIdle callers see the final state
+    }
+
+    internal void UpdateTask(string id, Func<TaskRecord, TaskRecord> change) =>
+        Tasks.Value = Tasks.Peek().Select(t => t.Id == id ? change(t) : t).ToArray();
+
+    /// <summary>Changes the banner only while it still shows <paramref name="taskId"/>, so a late update never touches another job.</summary>
+    internal void UpdateActiveJob(string taskId, Func<ActiveJob, ActiveJob> change)
+    {
+        if (ActiveJob.Peek() is { } j && j.TaskId == taskId) ActiveJob.Value = change(j);
+    }
+}
+
+/// <summary>
+/// A running job as its <see cref="JobSpec.Body"/> sees it. Members may be called from any thread;
+/// they change store state only through <see cref="AppStore.Ui"/>.
+/// </summary>
+internal sealed class JobRun
+{
+    static readonly long ProgressInterval = Stopwatch.Frequency / 4; // banner updates at most every 250ms
+
+    readonly AppStore _store;
+    readonly IResticRunner _runner;
+    readonly string _repoId;
+    readonly RepoConfig? _repo;
+    readonly CancellationTokenSource _cts = new();
+
+    // Written by the runner's stdout callback, which runs on one thread at a time and has returned before Restic reads them.
+    ResticStatus? _pendingStatus;
+    long _lastProgress;
+
+    internal JobRun(AppStore store, IResticRunner runner, string taskId, string repoId, RepoConfig? repo, DateTimeOffset startedAt)
+    {
+        _store = store;
+        _runner = runner;
+        TaskId = taskId;
+        _repoId = repoId;
+        _repo = repo;
+        StartedAt = startedAt;
+    }
+
+    internal string TaskId { get; }
+    internal DateTimeOffset StartedAt { get; }
+
+    /// <summary>Cancelled when the user stops the job; restic calls made through <see cref="Restic"/> get SIGINT.</summary>
+    public CancellationToken Cancel => _cts.Token;
+
+    /// <summary>The backup summary of the last <c>json: true</c> call that reported one.</summary>
+    public ResticSummary? LastSummary { get; private set; }
+
+    internal void Stop() => _cts.Cancel();
+
+    /// <summary>
+    /// Runs restic on the job's repo and appends <paramref name="call"/>'s display to the task's command. With
+    /// <paramref name="json"/>, status lines drive the banner and summary/error lines go to the log and stats;
+    /// otherwise stdout is logged and the banner shows indeterminate progress. Stderr is always logged.
+    /// After a stop, returns exit 130 without starting restic.
+    /// </summary>
+    public async Task<ResticResult> Restic(ResticCall call, bool json)
+    {
+        if (_repo is null) throw new InvalidOperationException(AppStore.RepoMissing(_repoId));
+        if (Cancel.IsCancellationRequested) return new ResticResult(ResticExit.Interrupted, string.Empty, string.Empty);
+
+        _store.Ui(() =>
+        {
+            _store.UpdateTask(TaskId, t => t with { Command = t.Command.Length == 0 ? call.Display : t.Command + "\n" + call.Display });
+            _store.UpdateActiveJob(TaskId, j => j with { Progress = 0, CurrentFile = string.Empty, Stats = string.Empty, Indeterminate = !json });
+        });
+
+        var result = await _runner.RunAsync(call, _repo, json ? OnJsonLine : null, Cancel).ConfigureAwait(false);
+        if (json) PublishProgress(); // the throttle may still hold the latest status
+
+        if (result.Stdout.Length > 0) Log(result.Stdout);
+        if (result.Stderr.Length > 0) Log(json ? Readable(result.Stderr) : result.Stderr);
+        return result;
+    }
+
+    /// <summary>Appends to the task's log, which keeps only its last <see cref="FileConfigStore.MaxLogLines"/> lines.</summary>
+    public void Log(string line)
+    {
+        string text = line.TrimEnd('\r', '\n');
+        _store.Ui(() => _store.UpdateTask(TaskId, t => t with
+        {
+            Logs = LastLines(t.Logs.Length == 0 ? text : t.Logs + "\n" + text, FileConfigStore.MaxLogLines),
+        }));
+    }
+
+    public void SetStats(TaskStats stats, string dataAdded) =>
+        _store.Ui(() => _store.UpdateTask(TaskId, t => t with { Stats = stats, DataAdded = dataAdded }));
+
+    void OnJsonLine(string line)
+    {
+        switch (ResticJson.ParseLine(line))
+        {
+            case ResticStatus status:
+                _pendingStatus = status;
+                if (Stopwatch.GetTimestamp() - _lastProgress >= ProgressInterval) PublishProgress();
+                break;
+            case ResticSummary s:
+                LastSummary = s;
+                Log($"Files: {s.FilesNew} new, {s.FilesChanged} changed, {s.FilesUnmodified} unmodified\n"
+                    + $"Added to the repository: {Fmt.Bytes(s.DataAdded)}"
+                    + (s.SnapshotId is { } id ? $"\nsnapshot {id[..Math.Min(8, id.Length)]} saved" : string.Empty));
+                SetStats(new TaskStats(s.FilesNew, s.FilesChanged, s.FilesUnmodified, s.DirsNew + s.DirsChanged + s.DirsUnmodified,
+                    Fmt.Bytes(s.DataAdded), Fmt.Bytes(s.TotalBytesProcessed), s.TotalBytesProcessed, s.DataAddedPacked), Fmt.Bytes(s.DataAdded));
+                break;
+            case var other when Describe(other) is { } text:
+                Log(text);
+                break;
+        }
+    }
+
+    void PublishProgress()
+    {
+        if (_pendingStatus is not { } s) return;
+        _pendingStatus = null;
+        _lastProgress = Stopwatch.GetTimestamp();
+
+        int pct = (int)(s.PercentDone * 100);
+        double mibPerSec = s.SecondsElapsed > 0 ? s.BytesDone / s.SecondsElapsed / (1024 * 1024) : 0;
+        string stats = $"{pct}% · {mibPerSec.ToString("0.0", CultureInfo.InvariantCulture)} MiB/s"
+            + (s.SecondsRemaining is { } left ? $" · ETA {Fmt.Eta(left)}" : string.Empty);
+        string file = s.CurrentFile ?? string.Empty;
+        _store.Ui(() => _store.UpdateActiveJob(TaskId, j => j with { Progress = pct, CurrentFile = file, Stats = stats }));
+    }
+
+    /// <summary>restic 0.20 writes --json error and exit_error messages to stderr; log them as text.</summary>
+    static string Readable(string stderr) =>
+        string.Join('\n', stderr.Split('\n').Select(l => l.StartsWith('{') && Describe(ResticJson.ParseLine(l)) is { } text ? text : l));
+
+    static string? Describe(ResticMessage? message) => message switch
+    {
+        ResticError e => "error: " + e.Message,
+        ResticExitError x => x.Message,
+        _ => null,
+    };
+
+    static string LastLines(string text, int max)
+    {
+        int cut = text.Length;
+        for (int n = 0; n < max; n++)
+        {
+            if (cut == 0) return text;
+            cut = text.LastIndexOf('\n', cut - 1);
+            if (cut < 0) return text;
+        }
+        return text[(cut + 1)..];
+    }
+}

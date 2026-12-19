@@ -1,4 +1,4 @@
-@* Live banner shown while a simulated restic job runs. *@
+@* Live banner shown while a restic job runs; "停止" sends SIGINT and waits for restic to exit. *@
 @if (Store.ActiveJob.Value is { } job)
 {
     <div class="shrink-0 border-b border-border bg-surface px-4 py-2">
@@ -11,9 +11,10 @@
             <div class="flex shrink-0 items-center gap-3 tabular-nums">
                 <text class="font-mono text-[11px] text-secondary">@job.Stats</text>
                 <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.SwitchView(ViewIds.Tasks))">查看日志</Button>
+                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@job.Stopping" OnClick="@(_ => Store.StopActiveJob())">@(job.Stopping ? "正在停止..." : "停止")</Button>
             </div>
         </div>
-        <Progress Value="@job.Progress" Tone="ProgressTone.Success" Size="ControlSize.Small" Class="mt-1.5" />
+        <Progress Value="@job.Progress" Indeterminate="@job.Indeterminate" Tone="ProgressTone.Success" Size="ControlSize.Small" Class="mt-1.5" />
     </div>
 }
 

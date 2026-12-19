@@ -1,4 +1,3 @@
-using RestDeck.Models;
 using RestDeck.Services;
 
 namespace RestDeck.Tests;
@@ -47,52 +46,6 @@ public class AppStoreTests
         s.OpenTaskLogs("task-103");
         Assert.Equal("任务与日志 (Tasks & CLI)", s.HeaderTitle);
         Assert.Equal("task-103", s.SelectedTaskId.Value);
-    }
-
-    [Fact]
-    public void Backup_job_runs_to_completion_and_creates_snapshot()
-    {
-        var (s, clock) = CreateWithSnapshots();
-        int snaps = s.Snapshots.Value.Count;
-        int repoSnaps = s.Repos.Value.Single(r => r.Id == "prod-s3-r2").SnapshotsCount;
-
-        s.TriggerQuickBackup();
-        var job = Assert.IsType<ActiveJob>(s.ActiveJob.Value);
-        Assert.Equal(("backup", "pg-database-dump", "prod-s3-r2"), (job.Type, job.PlanName, job.RepoId));
-        var running = s.Tasks.Value[0];
-        Assert.Equal(JobStatus.Running, running.Status);
-        Assert.Equal(running.Id, s.SelectedTaskId.Value);
-
-        // A second job while one is running is rejected.
-        s.RunJob("check", "Repository Check", "prod-s3-r2");
-        Assert.Equal(running.Id, s.Tasks.Value[0].Id);
-        Assert.Contains("已有任务正在执行中，请稍候", ToastTitles(s));
-
-        clock.RunAll();
-
-        var done = s.Tasks.Value[0];
-        Assert.Equal(JobStatus.Success, done.Status);
-        Assert.Equal("32.4 MiB", done.DataAdded);
-        Assert.Contains("[100%] processing", done.Logs);
-        Assert.Null(s.ActiveJob.Value);
-        Assert.Equal(snaps + 1, s.Snapshots.Value.Count);
-        Assert.Contains($"snapshot {s.Snapshots.Value[0].Id} saved", done.Logs);
-        Assert.Equal(repoSnaps + 1, s.Repos.Value.Single(r => r.Id == "prod-s3-r2").SnapshotsCount);
-        Assert.Contains("backup 任务 (pg-database-dump) 已完成", ToastTitles(s));
-    }
-
-    [Fact]
-    public void Prune_job_frees_space_without_snapshot()
-    {
-        var (s, clock) = CreateWithSnapshots();
-        int snaps = s.Snapshots.Value.Count;
-        s.SelectedRepo.Value = "nas-sftp-home";
-        s.RunPolicyPrune();
-        clock.RunAll();
-
-        var done = s.Tasks.Value[0];
-        Assert.Equal(("forget --prune", "nas-sftp-home", "-410 MiB"), (done.Type, done.Repo, done.DataAdded));
-        Assert.Equal(snaps, s.Snapshots.Value.Count);
     }
 
     [Fact]

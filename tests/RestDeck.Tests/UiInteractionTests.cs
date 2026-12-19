@@ -109,9 +109,9 @@ public sealed class UiInteractionTests : IDisposable
     {
         int tasks = _store.Tasks.Value.Count;
         Click(1298, 22);  // "立即备份"
-        Assert.NotNull(_store.ActiveJob.Value);
         Assert.Equal(tasks + 1, _store.Tasks.Value.Count);
 
+        // DemoResticRunner finishes at once; the job's UI updates land on the following frames.
         for (int i = 0; i < 40 && _store.ActiveJob.Value is not null; i++)
         {
             _clock.Advance(TimeSpan.FromMilliseconds(250));

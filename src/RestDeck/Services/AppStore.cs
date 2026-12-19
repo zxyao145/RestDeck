@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using AwA.Arc;
 using AwAUI.UI;
@@ -23,7 +22,9 @@ public enum ToastTone { Zinc, Emerald, Amber }
 public enum RepoTestState { None, Testing, Ok }
 
 /// <summary>The job currently shown in the live banner.</summary>
-public sealed record ActiveJob(string TaskId, string Type, string PlanName, string RepoId, int Progress, string CurrentFile, string Stats);
+public sealed record ActiveJob(
+    string TaskId, string Type, string PlanName, string RepoId, int Progress, string CurrentFile, string Stats,
+    bool Indeterminate = false, bool Stopping = false);
 
 public sealed record PlanDraft(
     string? Id, string Name, string Repo, string Paths, string Excludes, string Tags, string Cron,
@@ -44,7 +45,7 @@ public sealed record ConfirmRequest(string Title, string Message, string ActionL
 /// Every field is a <see cref="State{T}"/> cell: components that read <c>.Value</c> during Build re-render on change.
 /// Create it, call <see cref="Start"/> and change state on the UI thread only; background work goes through <see cref="Ui"/>.
 /// </summary>
-public sealed class AppStore
+public sealed partial class AppStore
 {
     public const string ResticMissingMessage = "未找到 restic，请先安装：brew install restic";
 
@@ -52,7 +53,6 @@ public sealed class AppStore
     readonly IResticRunner _runner;
     readonly Func<DateTimeOffset> _now;
     AppConfig _config = AppConfig.Empty(string.Empty);
-    bool _jobRunning;
 
     public AppStore(IConfigStore configStore, IResticRunner runner, Func<DateTimeOffset>? now = null)
     {
@@ -257,7 +257,7 @@ public sealed class AppStore
         Toast("已复制到剪贴板");
     }
 
-    // ---------------------------------------------------------------- simulated job engine
+    // ---------------------------------------------------------------- quick actions (the job engine is in AppStore.Jobs.cs)
 
     public void TriggerQuickBackup()
     {
@@ -268,104 +268,6 @@ public sealed class AppStore
     }
 
     public void RunPolicyPrune() => RunJob("forget --prune", "Policy Prune", TargetRepo);
-
-    public void RunJob(string type, string planName, string repoId)
-    {
-        if (_jobRunning)
-        {
-            Toast("已有任务正在执行中，请稍候", ToastTone.Amber);
-            return;
-        }
-
-        string jobId = "task-" + _now().ToUnixTimeMilliseconds();
-        string now = _now().ToString("yyyy-MM-dd HH:mm:ss");
-        var repo = RepoOrFirst(repoId);
-
-        var task = new TaskRecord(
-            jobId, type, planName, repoId, JobStatus.Running, now, "0.0s", "计算中...",
-            (type == "backup"
-                ? ResticCli.Backup(["-r", repo.Uri], "localhost", "manual", ["/var/lib/docker/volumes"], [], null, ["manual"])
-                : ResticCli.Call(["-r", repo.Uri], type)).Display,
-            new TaskStats(0, 0, 0, 0, "0 B", "0 B"),
-            $"open repository\nrepository {repoId} opened (version 2, compression level auto)\nacquiring lock...\nstarting {type} operation...\n");
-
-        _jobRunning = true;
-        Reactive.Batch(() =>
-        {
-            Tasks.Value = [task, .. Tasks.Peek()];
-            SelectedTaskId.Value = jobId;
-            ActiveJob.Value = new ActiveJob(jobId, type, planName, repoId, 0, string.Empty, "0% · 0.0 MB/s · ETA 00:05");
-        });
-
-        int progress = 0;
-        double elapsed = 0;
-        void Tick()
-        {
-            progress = Math.Min(100, progress + Random.Shared.Next(12, 30));
-            elapsed += 0.6;
-            string speed = (85 + Random.Shared.NextDouble() * 65).ToString("0.0", CultureInfo.InvariantCulture);
-            int eta = Math.Max(0, (int)Math.Ceiling((100 - progress) / 20.0));
-            string file = MockData.SampleFiles[Random.Shared.Next(MockData.SampleFiles.Count)];
-            bool done = progress >= 100;
-
-            Reactive.Batch(() =>
-            {
-                ActiveJob.Value = ActiveJob.Peek() is { } j && j.TaskId == jobId
-                    ? j with { Progress = progress, CurrentFile = file, Stats = $"{progress}% · {speed} MB/s · ETA 00:0{eta}" }
-                    : ActiveJob.Peek();
-
-                UpdateTask(jobId, t => t with
-                {
-                    Duration = elapsed.ToString("0.0", CultureInfo.InvariantCulture) + "s",
-                    Logs = t.Logs + $"[{progress}%] processing {file} ({speed} MB/s)\n",
-                });
-
-                if (done) CompleteJob(jobId, type, repoId, now);
-            });
-
-            if (!done)
-            {
-                Schedule(TimeSpan.FromMilliseconds(450), Tick);
-                return;
-            }
-
-            _jobRunning = false;
-            Schedule(TimeSpan.FromMilliseconds(600), () =>
-            {
-                if (ActiveJob.Peek()?.TaskId == jobId) ActiveJob.Value = null;
-                Toast($"{type} 任务 ({planName}) 已完成", ToastTone.Emerald);
-            });
-        }
-
-        Schedule(TimeSpan.FromMilliseconds(450), Tick);
-    }
-
-    void CompleteJob(string jobId, string type, string repoId, string startedAt)
-    {
-        string added = type == "backup" ? "32.4 MiB" : type.Contains("prune") ? "-410 MiB" : "0 B";
-        string? snapId = type == "backup" ? Random.Shared.Next().ToString("x8") : null;
-
-        UpdateTask(jobId, t => t with
-        {
-            Status = JobStatus.Success,
-            DataAdded = added,
-            Stats = new TaskStats(6, 14, 2104, 92, added, "6.42 GiB"),
-            Logs = t.Logs + (snapId is not null
-                ? $"\nFiles: 6 new, 14 changed, 2104 unmodified\nAdded to the repository: 32.410 MiB\nsnapshot {snapId} saved\n"
-                : $"\noperation {type} completed with 0 errors.\n"),
-        });
-
-        if (snapId is null) return;
-        Snapshots.Value =
-        [
-            new Snapshot(snapId, repoId, startedAt, "prod-node-01", ["/var/lib/docker/volumes"], ["manual", "ui"], "6.42 GB"),
-            .. Snapshots.Peek(),
-        ];
-        Repos.Value = Repos.Peek().Select(r => r.Id == repoId ? r with { SnapshotsCount = r.SnapshotsCount + 1 } : r).ToArray();
-    }
-
-    void UpdateTask(string id, Func<TaskRecord, TaskRecord> change) =>
-        Tasks.Value = Tasks.Peek().Select(t => t.Id == id ? change(t) : t).ToArray();
 
     void Schedule(TimeSpan delay, Action callback)
     {

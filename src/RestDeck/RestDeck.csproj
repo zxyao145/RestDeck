@@ -46,4 +46,8 @@
   <ItemGroup>
     <None Include="Fonts/*.ttf" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RestDeck.Tests" />
+  </ItemGroup>
 </Project>

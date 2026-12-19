@@ -57,13 +57,10 @@ static string Render(AppStore store, string[] parts, string outPath, int w = 136
     if (parts.Contains("repo")) store.OpenRepoEditor();
     if (parts.Contains("missing")) store.ResticMissing.Value = true;
     if (parts.Contains("confirm")) store.RequestConfirm(new ConfirmRequest("删除备份计划 docker-volumes？", "只删除计划配置，已产生的快照会保留。", "删除", () => { }));
+    // DemoResticRunner finishes jobs at once, so show a running backup directly.
     if (parts.Contains("job"))
-    {
-        store.TriggerQuickBackup();
-        clock.Advance(TimeSpan.FromMilliseconds(460));
-        platform.RunFrame();
-        clock.Advance(TimeSpan.FromMilliseconds(460));
-    }
+        store.ActiveJob.Value = new ActiveJob("task-preview", "backup", "docker-volumes", "prod-s3-r2", 42,
+            "/var/lib/docker/volumes/pgdata_prod/base_dump_20261219.sql.zst", "42% · 118.4 MiB/s · ETA 00:41");
     Frames(30);
 
     var fb = window.Framebuffer ?? throw new InvalidOperationException("No frame was rendered.");
