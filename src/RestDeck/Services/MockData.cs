@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using RestDeck.Models;
 
 namespace RestDeck.Services;
@@ -50,6 +51,14 @@ public static class MockData
             "0 4 * * 0", "每周日 04:00 执行", new(4, 0, 8, 24), ["media", "archive"],
             "healthy", "5 天前", "周日 04:00"),
     ];
+
+    /// <summary>The sample repos (password "demo") and plans as a config for previews and tests.</summary>
+    public static AppConfig Config() => new(
+        "prod-node-01",
+        null,
+        Repos().Select(r => new RepoConfig(r.Id, r.Type, r.Uri, "demo")).ToArray(),
+        Plans().Select(p => new PlanConfig(p.Id, p.Name, p.Repo, p.Paths, p.Excludes, p.Cron, p.Retention, p.Tags)).ToArray(),
+        []);
 
     public static IReadOnlyList<Snapshot> Snapshots() =>
     [

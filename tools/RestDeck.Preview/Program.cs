@@ -9,14 +9,15 @@ using RestDeck;
 using RestDeck.Services;
 
 // Usage: RestDeck.Preview <out-dir> [scene ...]
-// scene = <view>[+dark][+globals][+draft][+plan|+explorer|+restore|+repo|+job]   e.g. overview  plans+dark  snapshots+explorer
+// scene = <view>[+dark][+globals][+draft][+missing][+plan|+explorer|+restore|+repo|+confirm|+job]   e.g. overview  plans+dark  snapshots+explorer
 string outDir = args.Length > 0 ? args[0] : "preview";
 string[] scenes = args.Length > 1 ? args[1..] : ["overview", "plans", "snapshots", "repos", "tasks"];
 
 foreach (var scene in scenes)
 {
     var parts = scene.Split('+');
-    var store = new AppStore(new Random(7));
+    var store = new AppStore(new MemoryConfigStore(MockData.Config(), MockData.Tasks()), new DemoResticRunner());
+    store.Snapshots.Value = MockData.Snapshots(); // not loaded from restic yet
     store.CurrentView.Value = parts[0];
     store.Dark.Value = parts.Contains("dark");
     string path = Render(store, parts, Path.Combine(outDir, scene.Replace('+', '_') + ".png"));
@@ -54,6 +55,8 @@ static string Render(AppStore store, string[] parts, string outPath, int w = 136
     if (parts.Contains("explorer")) { store.OpenExplorer("a8f3d91c"); store.NavigateExplorer("/var/lib/docker/volumes"); store.ToggleExplorerItem("/var/lib/docker/volumes/grafana.db", true); }
     if (parts.Contains("restore")) store.OpenRestore("a8f3d91c", "/etc/nginx, /var/backups");
     if (parts.Contains("repo")) store.OpenRepoEditor();
+    if (parts.Contains("missing")) store.ResticMissing.Value = true;
+    if (parts.Contains("confirm")) store.RequestConfirm(new ConfirmRequest("删除备份计划 docker-volumes？", "只删除计划配置，已产生的快照会保留。", "删除", () => { }));
     if (parts.Contains("job"))
     {
         store.TriggerQuickBackup();

@@ -61,7 +61,8 @@ public sealed class RestDeckApp : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        var store = Store ?? new AppStore();
+        // Not wired to the on-disk config and the real restic runner yet: starts empty and every call succeeds.
+        var store = Store ?? new AppStore(new MemoryConfigStore(), new DemoResticRunner());
         switch (Lifetime)
         {
             case DesktopApplicationLifetime desktop:

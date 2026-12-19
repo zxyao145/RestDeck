@@ -1,0 +1,26 @@
+@* Confirmation for destructive actions, driven by Store.Confirm. *@
+<Dialog Open="@(Store.Confirm.Value is not null)" OnOpenChange="OnOpenChange">
+    <DialogContent Class="max-w-[min(420px,calc(100%-2rem))]">
+        @if (Store.Confirm.Value is { } c)
+        {
+            <DialogHeader>
+                <DialogTitle Class="text-base">@c.Title</DialogTitle>
+                <DialogDescription>@c.Message</DialogDescription>
+            </DialogHeader>
+
+            <DialogFooter>
+                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.CancelConfirm())">取消</Button>
+                <Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => Store.AcceptConfirm())">@c.ActionLabel</Button>
+            </DialogFooter>
+        }
+    </DialogContent>
+</Dialog>
+
+@code {
+    public AppStore Store { get; set; } = null!;
+
+    void OnOpenChange(bool open)
+    {
+        if (!open) Store.CancelConfirm();
+    }
+}

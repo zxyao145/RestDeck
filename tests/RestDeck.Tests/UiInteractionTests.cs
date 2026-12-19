@@ -19,7 +19,7 @@ public sealed class UiInteractionTests : IDisposable
     readonly SoftwareRenderBackend _renderer = new();
     readonly ManualUIClock _clock = new();
     readonly IDisposable _session;
-    readonly AppStore _store = new(new Random(1));
+    readonly AppStore _store = new(new MemoryConfigStore(MockData.Config(), MockData.Tasks()), new DemoResticRunner());
 
     public UiInteractionTests()
     {
@@ -30,6 +30,7 @@ public sealed class UiInteractionTests : IDisposable
         {
             HostConfiguring = host => host.Root.Clock = _clock,
         };
+        _store.Snapshots.Value = MockData.Snapshots(); // not loaded from restic yet
         _session = lifetime.Attach(new RestDeckApp { Store = _store });
         Frames(4);
     }
@@ -62,6 +63,24 @@ public sealed class UiInteractionTests : IDisposable
         _window.SendPointer(new RawPointerEvent(type, PointerType.Mouse, 1, p, changed, buttons, KeyModifiers.None, TimeSpan.Zero, 0.5f, 0, 0));
 
     [Fact]
+    public void Mount_starts_the_store_and_ui_posts_run_on_the_ui_thread_next_frame()
+    {
+        Assert.Equal(MockData.Config().Repos.Select(r => r.Id), _store.Repos.Value.Select(r => r.Id));
+        Assert.False(_store.ResticMissing.Value);
+
+        var post = Assert.IsType<Action<Action>>(_store.UiPost);
+        int uiThread = Environment.CurrentManagedThreadId;
+        int? ranOn = null;
+        var worker = new Thread(() => post(() => ranOn = Environment.CurrentManagedThreadId));
+        worker.Start();
+        worker.Join();
+        Assert.Null(ranOn);
+
+        Frames(1);
+        Assert.Equal(uiThread, ranOn);
+    }
+
+    [Fact]
     public void Sidebar_nav_switches_view()
     {
         Click(60, 170);   // "备份计划"
@@ -80,7 +99,7 @@ public sealed class UiInteractionTests : IDisposable
     [Fact]
     public void Clicking_a_recent_operation_row_opens_its_logs()
     {
-        Click(600, 639);  // third row: check / Integrity Check (Arc Table row click)
+        Click(600, 611);  // third row: check / Integrity Check (Arc Table row click)
         Assert.Equal(ViewIds.Tasks, _store.CurrentView.Value);
         Assert.Equal("task-103", _store.SelectedTaskId.Value);
     }
@@ -109,6 +128,25 @@ public sealed class UiInteractionTests : IDisposable
         Assert.True(_store.Dark.Value);
         Click(194, 836);
         Assert.False(_store.Dark.Value);
+    }
+
+    [Fact]
+    public void Confirm_dialog_cancels_or_runs_the_action()
+    {
+        int runs = 0;
+        var request = new ConfirmRequest("删除备份计划 docker-volumes？", "只删除计划配置，已产生的快照会保留。", "删除", () => runs++);
+
+        _store.RequestConfirm(request);
+        Frames(30);
+        Click(784, 468);  // "取消"
+        Assert.Null(_store.Confirm.Value);
+        Assert.Equal(0, runs);
+
+        _store.RequestConfirm(request);
+        Frames(30);
+        Click(840, 468);  // "删除"
+        Assert.Null(_store.Confirm.Value);
+        Assert.Equal(1, runs);
     }
 
     [Fact]

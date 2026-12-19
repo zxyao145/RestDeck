@@ -36,21 +36,34 @@ public sealed record RestoreDraft(string SnapshotId, string Repo, string Include
 public sealed record RepoDraft(
     string Name, string Type, string Uri, string AccessKeyId, string SecretAccessKey, string SshKeyPath, string Password, RepoTestState Test);
 
+/// <summary>A pending "are you sure?" question; <see cref="OnConfirm"/> runs only if the user accepts.</summary>
+public sealed record ConfirmRequest(string Title, string Message, string ActionLabel, Action OnConfirm);
+
 /// <summary>
 /// Application state and behaviour, ported from the design's <c>state</c> object and script.
 /// Every field is a <see cref="State{T}"/> cell: components that read <c>.Value</c> during Build re-render on change.
-/// Create it on the UI thread.
+/// Create it, call <see cref="Start"/> and change state on the UI thread only; background work goes through <see cref="Ui"/>.
 /// </summary>
 public sealed class AppStore
 {
-    readonly Random _rng;
+    public const string ResticMissingMessage = "未找到 restic，请先安装：brew install restic";
+
+    readonly IConfigStore _configStore;
+    readonly IResticRunner _runner;
+    readonly Func<DateTimeOffset> _now;
+    AppConfig _config = AppConfig.Empty(string.Empty);
     bool _jobRunning;
 
-    public AppStore(Random? rng = null)
+    public AppStore(IConfigStore configStore, IResticRunner runner, Func<DateTimeOffset>? now = null)
     {
-        _rng = rng ?? Random.Shared;
+        _configStore = configStore;
+        _runner = runner;
+        _now = now ?? (() => DateTimeOffset.Now);
         Toasts = new ToastStore();
     }
+
+    /// <summary>Queues an action on the UI thread; the shell wires it to the UI dispatcher on mount. Null runs actions inline.</summary>
+    public Action<Action>? UiPost { get; set; }
 
     /// <summary>One-shot UI-thread timer; the shell wires it to <c>Root.Clock.Schedule</c> on mount.</summary>
     public Func<TimeSpan, Action, IDisposable>? Scheduler { get; set; }
@@ -64,12 +77,16 @@ public sealed class AppStore
     public State<string> SelectedRepo { get; } = new("all");
     public State<string> SearchQuery { get; } = new(string.Empty);
     public State<bool> Dark { get; } = new(false);
-    public State<string?> SelectedTaskId { get; } = new("task-101");
+    public State<string?> SelectedTaskId { get; } = new((string?)null);
 
-    public State<IReadOnlyList<Repository>> Repos { get; } = new(MockData.Repos());
-    public State<IReadOnlyList<BackupPlan>> Plans { get; } = new(MockData.Plans());
-    public State<IReadOnlyList<Snapshot>> Snapshots { get; } = new(MockData.Snapshots());
-    public State<IReadOnlyList<TaskRecord>> Tasks { get; } = new(MockData.Tasks());
+    public State<IReadOnlyList<Repository>> Repos { get; } = new((IReadOnlyList<Repository>)[]);
+    public State<IReadOnlyList<BackupPlan>> Plans { get; } = new((IReadOnlyList<BackupPlan>)[]);
+    public State<IReadOnlyList<Snapshot>> Snapshots { get; } = new((IReadOnlyList<Snapshot>)[]);
+    public State<IReadOnlyList<TaskRecord>> Tasks { get; } = new((IReadOnlyList<TaskRecord>)[]);
+
+    /// <summary>True when no restic binary was found at start; the shell shows <see cref="ResticMissingMessage"/>.</summary>
+    public State<bool> ResticMissing { get; } = new(false);
+    public State<ConfirmRequest?> Confirm { get; } = new((ConfirmRequest?)null);
 
     public State<ActiveJob?> ActiveJob { get; } = new((ActiveJob?)null);
     public State<PlanDraft?> PlanEditor { get; } = new((PlanDraft?)null);
@@ -81,6 +98,85 @@ public sealed class AppStore
     public State<IReadOnlyList<string>> GlobalExcludes { get; } = new((IReadOnlyList<string>)[]);
     /// <summary>Unsaved text on the global excludes page; null when there are no edits.</summary>
     public State<string?> GlobalExcludesDraft { get; } = new((string?)null);
+
+    /// <summary>restic binary path from the config, if the user set one.</summary>
+    public string? ResticPathOverride => _config.ResticPath;
+
+    // ---------------------------------------------------------------- startup, config & threading
+
+    /// <summary>Loads the config and task history into state. Call once, on the UI thread.</summary>
+    public void Start()
+    {
+        var (config, warning) = _configStore.LoadConfig();
+        _config = config;
+        if (warning is not null) Toast(warning, ToastTone.Amber);
+
+        var tasks = _configStore.LoadTasks()
+            .Select(t => t.Status == JobStatus.Running
+                ? t with { Status = JobStatus.Failed, Logs = t.Logs + "\nRestDeck 在任务运行期间退出" }
+                : t)
+            .ToArray();
+
+        Reactive.Batch(() =>
+        {
+            Tasks.Value = tasks;
+            ResticMissing.Value = !_runner.IsAvailable;
+            GlobalExcludes.Value = config.GlobalExcludes;
+            RebuildRepos();
+            RebuildPlans();
+        });
+    }
+
+    /// <summary>Runs <paramref name="a"/> on the UI thread (inline when <see cref="UiPost"/> is not wired).</summary>
+    internal void Ui(Action a)
+    {
+        if (UiPost is { } post) post(a);
+        else a();
+    }
+
+    /// <summary>Saves the changed config, then rebuilds the repo and plan state from it.</summary>
+    internal void UpdateConfig(Func<AppConfig, AppConfig> change)
+    {
+        var next = change(_config);
+        _configStore.SaveConfig(next);
+        _config = next;
+        Reactive.Batch(() =>
+        {
+            RebuildRepos();
+            RebuildPlans();
+        });
+    }
+
+    /// <summary>Repos whose backend is unchanged keep their current state (loaded stats, lock); others start out loading.</summary>
+    void RebuildRepos()
+    {
+        var current = Repos.Peek();
+        Repos.Value = _config.Repos
+            .Select(c => current.FirstOrDefault(r => r.Id == c.Id && r.Type == c.Type && r.Uri == c.Uri)
+                ?? new Repository(c.Id, c.Id, $"{c.Id} ({c.Type})", c.Type, c.Uri, "AES-256 + Poly1305", "-",
+                    false, 0, 0, 0, 0, "从未校验", Loading: true))
+            .ToArray();
+    }
+
+    void RebuildPlans() =>
+        Plans.Value = _config.Plans
+            .Select(p => new BackupPlan(p.Id, p.Name, p.Repo, p.Paths, p.Excludes, p.Cron, ResticCli.DescribeCron(p.Cron),
+                p.Retention, p.Tags, "never", "从未执行", "-"))
+            .ToArray();
+
+    // ---------------------------------------------------------------- confirmation
+
+    public void RequestConfirm(ConfirmRequest r) => Confirm.Value = r;
+
+    /// <summary>Closes the dialog, then runs its action; accepting again does nothing.</summary>
+    public void AcceptConfirm()
+    {
+        if (Confirm.Peek() is not { } r) return;
+        Confirm.Value = null;
+        r.OnConfirm();
+    }
+
+    public void CancelConfirm() => Confirm.Value = null;
 
     // ---------------------------------------------------------------- navigation & filtering
 
@@ -181,8 +277,8 @@ public sealed class AppStore
             return;
         }
 
-        string jobId = "task-" + DateTimeOffset.Now.ToUnixTimeMilliseconds();
-        string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        string jobId = "task-" + _now().ToUnixTimeMilliseconds();
+        string now = _now().ToString("yyyy-MM-dd HH:mm:ss");
         var repo = RepoOrFirst(repoId);
 
         var task = new TaskRecord(
@@ -205,11 +301,11 @@ public sealed class AppStore
         double elapsed = 0;
         void Tick()
         {
-            progress = Math.Min(100, progress + _rng.Next(12, 30));
+            progress = Math.Min(100, progress + Random.Shared.Next(12, 30));
             elapsed += 0.6;
-            string speed = (85 + _rng.NextDouble() * 65).ToString("0.0", CultureInfo.InvariantCulture);
+            string speed = (85 + Random.Shared.NextDouble() * 65).ToString("0.0", CultureInfo.InvariantCulture);
             int eta = Math.Max(0, (int)Math.Ceiling((100 - progress) / 20.0));
-            string file = MockData.SampleFiles[_rng.Next(MockData.SampleFiles.Count)];
+            string file = MockData.SampleFiles[Random.Shared.Next(MockData.SampleFiles.Count)];
             bool done = progress >= 100;
 
             Reactive.Batch(() =>
@@ -247,7 +343,7 @@ public sealed class AppStore
     void CompleteJob(string jobId, string type, string repoId, string startedAt)
     {
         string added = type == "backup" ? "32.4 MiB" : type.Contains("prune") ? "-410 MiB" : "0 B";
-        string? snapId = type == "backup" ? _rng.Next().ToString("x8") : null;
+        string? snapId = type == "backup" ? Random.Shared.Next().ToString("x8") : null;
 
         UpdateTask(jobId, t => t with
         {
@@ -294,6 +390,7 @@ public sealed class AppStore
         var lines = ResticCli.SplitLines(text);
         Reactive.Batch(() =>
         {
+            UpdateConfig(c => c with { GlobalExcludes = lines });
             GlobalExcludes.Value = lines;
             GlobalExcludesDraft.Value = null;
         });
@@ -336,24 +433,24 @@ public sealed class AppStore
     public void SavePlan()
     {
         if (PlanEditor.Peek() is not { } d) return;
-        var plan = new BackupPlan(
-            d.Id ?? "plan-" + DateTimeOffset.Now.ToUnixTimeMilliseconds(),
+        var plan = new PlanConfig(
+            d.Id ?? "plan-" + _now().ToUnixTimeMilliseconds(),
             d.Name.Trim() is { Length: > 0 } n ? n : "unnamed-plan",
             d.Repo,
             ResticCli.SplitLines(d.Paths),
             ResticCli.SplitLines(d.Excludes),
             d.Cron.Trim() is { Length: > 0 } c ? c : "0 2 * * *",
-            ResticCli.DescribeCron(d.Cron),
             new Retention(d.KeepLast, d.KeepDaily, d.KeepWeekly, d.KeepMonthly),
-            ResticCli.SplitCommas(d.Tags),
-            "healthy", "尚未执行", "按计划");
+            ResticCli.SplitCommas(d.Tags));
 
-        var plans = Plans.Peek();
         Reactive.Batch(() =>
         {
-            Plans.Value = d.Id is not null && plans.Any(p => p.Id == d.Id)
-                ? plans.Select(p => p.Id == d.Id ? plan : p).ToArray()
-                : [.. plans, plan];
+            UpdateConfig(cfg => cfg with
+            {
+                Plans = d.Id is not null && cfg.Plans.Any(p => p.Id == d.Id)
+                    ? cfg.Plans.Select(p => p.Id == d.Id ? plan : p).ToArray()
+                    : [.. cfg.Plans, plan],
+            });
             PlanEditor.Value = null;
         });
         Toast($"备份计划 {plan.Name} 已保存", ToastTone.Emerald);
@@ -465,14 +562,12 @@ public sealed class AppStore
     public void SaveNewRepo()
     {
         if (RepoEditor.Peek() is not { } d) return;
-        string name = d.Name.Trim() is { Length: > 0 } n ? n : "custom-repo-" + _rng.Next(99);
+        string name = d.Name.Trim() is { Length: > 0 } n ? n : "custom-repo-" + Random.Shared.Next(99);
+        var repo = new RepoConfig(name, d.Type, d.Uri.Trim(), d.Password,
+            d.Type == "S3" ? d.AccessKeyId : "", d.Type == "S3" ? d.SecretAccessKey : "", d.Type == "SFTP" ? d.SshKeyPath : "");
         Reactive.Batch(() =>
         {
-            Repos.Value =
-            [
-                .. Repos.Peek(),
-                new Repository(name, name, $"{name} ({d.Type})", d.Type, d.Uri.Trim(), "AES-256 + Poly1305", "auto (zstd)", false, 0, 0, 0, 0, "刚刚初始化"),
-            ];
+            UpdateConfig(c => c with { Repos = [.. c.Repos, repo] });
             RepoEditor.Value = null;
         });
         Toast($"仓库 {name} 已添加", ToastTone.Emerald);

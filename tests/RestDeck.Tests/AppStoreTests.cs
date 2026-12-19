@@ -5,28 +5,17 @@ namespace RestDeck.Tests;
 
 public class AppStoreTests
 {
-    /// <summary>Collects scheduled callbacks so tests can run the simulated clock deterministically.</summary>
-    sealed class FakeScheduler
-    {
-        readonly Queue<Action> _pending = new();
-        public IDisposable Schedule(TimeSpan _, Action callback)
-        {
-            _pending.Enqueue(callback);
-            return new Noop();
-        }
-        public int RunAll(int max = 100)
-        {
-            int n = 0;
-            while (_pending.Count > 0 && n++ < max) _pending.Dequeue()();
-            return n;
-        }
-        sealed class Noop : IDisposable { public void Dispose() { } }
-    }
-
     static (AppStore Store, FakeScheduler Clock) Create()
     {
-        var clock = new FakeScheduler();
-        var store = new AppStore(new Random(42)) { Scheduler = clock.Schedule, ClipboardWriter = _ => { } };
+        var (store, _, _, clock) = StoreFactory.Create(MockData.Config(), MockData.Tasks());
+        return (store, clock);
+    }
+
+    /// <summary>Snapshots are not loaded from restic yet; seed the sample ones.</summary>
+    static (AppStore Store, FakeScheduler Clock) CreateWithSnapshots()
+    {
+        var (store, clock) = Create();
+        store.Snapshots.Value = MockData.Snapshots();
         return (store, clock);
     }
 
@@ -35,7 +24,7 @@ public class AppStoreTests
     [Fact]
     public void Filters_by_selected_repo_and_search_query()
     {
-        var (s, _) = Create();
+        var (s, _) = CreateWithSnapshots();
         Assert.Equal(4, s.FilteredPlans().Count);
 
         s.SelectedRepo.Value = "nas-sftp-home";
@@ -63,7 +52,7 @@ public class AppStoreTests
     [Fact]
     public void Backup_job_runs_to_completion_and_creates_snapshot()
     {
-        var (s, clock) = Create();
+        var (s, clock) = CreateWithSnapshots();
         int snaps = s.Snapshots.Value.Count;
         int repoSnaps = s.Repos.Value.Single(r => r.Id == "prod-s3-r2").SnapshotsCount;
 
@@ -95,7 +84,7 @@ public class AppStoreTests
     [Fact]
     public void Prune_job_frees_space_without_snapshot()
     {
-        var (s, clock) = Create();
+        var (s, clock) = CreateWithSnapshots();
         int snaps = s.Snapshots.Value.Count;
         s.SelectedRepo.Value = "nas-sftp-home";
         s.RunPolicyPrune();
@@ -170,7 +159,7 @@ public class AppStoreTests
     [Fact]
     public void Explorer_selection_feeds_restore_include()
     {
-        var (s, _) = Create();
+        var (s, _) = CreateWithSnapshots();
         s.OpenExplorer("a8f3d91c");
         s.NavigateExplorer("/etc");
         s.SetExplorerDirSelection(["/etc/nginx", "/etc/postgresql"]);
@@ -185,7 +174,7 @@ public class AppStoreTests
     [Fact]
     public void Explorer_dir_selection_keeps_picks_from_other_dirs()
     {
-        var (s, _) = Create();
+        var (s, _) = CreateWithSnapshots();
         s.OpenExplorer("a8f3d91c");
         s.NavigateExplorer("/etc");
         s.SetExplorerDirSelection(["/etc/nginx"]);
@@ -201,7 +190,7 @@ public class AppStoreTests
     [Fact]
     public void Explorer_without_selection_restores_current_dir()
     {
-        var (s, clock) = Create();
+        var (s, clock) = CreateWithSnapshots();
         s.OpenExplorer("7c2e104b");
         s.NavigateExplorer("/Users/dev");
         s.OpenRestoreFromExplorer();
@@ -232,14 +221,16 @@ public class AppStoreTests
         Assert.Null(s.RepoEditor.Value);
         Assert.Equal(("b2-offsite", "SFTP"), (s.Repos.Value[^1].Id, s.Repos.Value[^1].Type));
 
+        s.Repos.Value = s.Repos.Value.Select(r => r.Id == "local-nvme-archive" ? r with { Locked = true } : r).ToArray();
         s.UnlockRepo("local-nvme-archive");
         Assert.False(s.Repos.Value.Single(r => r.Id == "local-nvme-archive").Locked);
+        Assert.Contains("已执行 restic unlock，仓库 local-nvme-archive 锁已清除", ToastTitles(s));
     }
 
     [Fact]
     public void Forget_snapshot_removes_it()
     {
-        var (s, _) = Create();
+        var (s, _) = CreateWithSnapshots();
         s.ForgetSnapshot("e91b44f0");
         Assert.DoesNotContain(s.Snapshots.Value, x => x.Id == "e91b44f0");
         Assert.Contains("快照 e91b44f0 已标记移除 (Forget)", ToastTitles(s));
