@@ -1,0 +1,136 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using RestDeck.Services;
+
+namespace RestDeck.Tests;
+
+public class ResticRunnerTests : IDisposable
+{
+    static readonly string SharedCache = Path.Combine(Path.GetTempPath(), "restdeck-test-cache-" + Guid.NewGuid().ToString("N"));
+
+    static ResticRunnerTests()
+    {
+        Environment.SetEnvironmentVariable("RESTIC_CACHE_DIR", SharedCache);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try { Directory.Delete(SharedCache, true); } catch { }
+        };
+    }
+
+    readonly string _tmp = Path.Combine(Path.GetTempPath(), "restdeck-test-" + Guid.NewGuid().ToString("N"));
+
+    public ResticRunnerTests() => Directory.CreateDirectory(_tmp);
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tmp, true); } catch { }
+    }
+
+    static void Touch(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "#!/bin/sh\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    [Fact]
+    public void Locator_order()
+    {
+        string cfg = Path.Combine(_tmp, "cfg", "restic");
+        string p = Path.Combine(_tmp, "p", "restic");
+        string fb = Path.Combine(_tmp, "fb", "restic");
+        Touch(cfg); Touch(p); Touch(fb);
+        string pathEnv = "/nonexistent-dir" + Path.PathSeparator + Path.GetDirectoryName(p);
+        var fallbacks = new[] { fb };
+
+        Assert.Equal(cfg, ResticLocator.Find(cfg, pathEnv, fallbacks));
+        Assert.Equal(p, ResticLocator.Find(null, pathEnv, fallbacks));
+        Assert.Equal(fb, ResticLocator.Find(null, "/nonexistent-dir", fallbacks));
+        Assert.Equal(p, ResticLocator.Find(Path.Combine(_tmp, "missing", "restic"), pathEnv, fallbacks));
+        Assert.Null(ResticLocator.Find(null, "/nonexistent-dir", ["/nonexistent/restic"]));
+    }
+
+    RepoConfig Repo(string dir, string pw) => new("r1", "Local", Path.Combine(_tmp, dir), pw);
+
+    static ProcessResticRunner Runner() => new(() => null);
+
+    [RequiresResticFact]
+    public async Task Roundtrip_with_space_and_cjk_path()
+    {
+        var runner = Runner();
+        var repo = Repo("repo", "pw");
+        var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
+        string src = Path.Combine(_tmp, "我的 文件");
+        Directory.CreateDirectory(src);
+        File.WriteAllText(Path.Combine(src, "a.txt"), "hello");
+
+        var init = await runner.RunAsync(ResticCli.Call(repoArgs, "init"), repo);
+        Assert.Equal(0, init.ExitCode);
+
+        var lines = new List<string>();
+        var bk = await runner.RunAsync(ResticCli.Call(repoArgs, "backup", "--json", src), repo, lines.Add);
+        Assert.Equal(0, bk.ExitCode);
+        Assert.Equal("", bk.Stdout);
+        Assert.NotEmpty(lines);
+        Assert.All(lines, l => Assert.NotNull(ResticJson.ParseLine(l)));
+        Assert.Contains(lines, l => ResticJson.ParseLine(l) is ResticSummary);
+
+        var snaps = await runner.RunAsync(ResticCli.Call(repoArgs, "snapshots", "--json", "--no-lock"), repo);
+        Assert.Equal(0, snaps.ExitCode);
+        using var doc = JsonDocument.Parse(snaps.Stdout);
+        Assert.Equal(1, doc.RootElement.GetArrayLength());
+        string id = doc.RootElement[0].GetProperty("id").GetString()!;
+
+        var ls = await runner.RunAsync(ResticCli.Call(repoArgs, "ls", "--json", "--no-lock", id, src), repo);
+        Assert.Equal(0, ls.ExitCode);
+        Assert.Contains("a.txt", ls.Stdout);
+
+        string outDir = Path.Combine(_tmp, "out");
+        var rs = await runner.RunAsync(ResticCli.Call(repoArgs, "restore", id, "--target", outDir), repo);
+        Assert.Equal(0, rs.ExitCode);
+        Assert.Equal("hello", File.ReadAllText(outDir + src + "/a.txt"));
+    }
+
+    [RequiresResticFact]
+    public async Task Wrong_password_exit_code_is_12()
+    {
+        var runner = Runner();
+        var good = Repo("repo", "pw");
+        Assert.Equal(0, (await runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(good, ResticCli.Home), "init"), good)).ExitCode);
+
+        var bad = good with { Password = "wrong" };
+        var r = await runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(bad, ResticCli.Home), "cat", "config", "--no-lock"), bad);
+        Assert.Equal(ResticExit.WrongPassword, r.ExitCode);
+    }
+
+    [RequiresResticFact]
+    public async Task Missing_repo_exit_code_is_10()
+    {
+        var repo = Repo("does-not-exist", "pw");
+        var r = await Runner().RunAsync(ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "cat", "config", "--no-lock"), repo);
+        Assert.Equal(ResticExit.RepoMissing, r.ExitCode);
+    }
+
+    [RequiresResticFact]
+    public async Task Cancel_sends_sigint_and_leaves_no_lock()
+    {
+        var runner = Runner();
+        var repo = Repo("repo", "pw");
+        var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
+        Assert.Equal(0, (await runner.RunAsync(ResticCli.Call(repoArgs, "init"), repo)).ExitCode);
+
+        string src = Path.Combine(_tmp, "big");
+        Directory.CreateDirectory(src);
+        var buf = new byte[1 << 20];
+        using (var fs = File.Create(Path.Combine(src, "big.bin")))
+            for (int i = 0; i < 300; i++) { RandomNumberGenerator.Fill(buf); fs.Write(buf); }
+
+        using var cts = new CancellationTokenSource();
+        var r = await runner.RunAsync(ResticCli.Call(repoArgs, "backup", "--json", src), repo, _ => cts.Cancel(), cts.Token);
+        Assert.Equal(ResticExit.Interrupted, r.ExitCode);
+
+        var locks = await runner.RunAsync(ResticCli.Call(repoArgs, "list", "locks", "--no-lock"), repo);
+        Assert.Equal(0, locks.ExitCode);
+        Assert.Equal("", locks.Stdout.Trim());
+    }
+}
