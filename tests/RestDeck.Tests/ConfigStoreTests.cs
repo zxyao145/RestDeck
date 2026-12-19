@@ -172,6 +172,14 @@ public class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void App_config_dir_is_RESTDECK_CONFIG_DIR_unless_unset_or_empty()
+    {
+        Assert.Equal("/x/cfg", Program.ConfigDir("/x/cfg"));
+        Assert.Equal(FileConfigStore.DefaultDir(), Program.ConfigDir(""));
+        Assert.Equal(FileConfigStore.DefaultDir(), Program.ConfigDir(null));
+    }
+
+    [Fact]
     public void Memory_store_defaults()
     {
         var m = new MemoryConfigStore();

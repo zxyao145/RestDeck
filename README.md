@@ -1,31 +1,59 @@
 # ResticUI 桌面版 (rest-deck)
 
-按 `resticui_restic.html` 设计稿的布局，用 [AwAUI](https://github.com/AwAUI/AwAUI) 0.2.26 + [AwA.Arc](https://github.com/AwAUI/AwA.Arc) 0.1.17（Tailwind v4 + Lucide）实现的 Restic 备份管理桌面程序，视觉采用 Arc 原生风格（Neutral 强调色、Compact 密度）。数据与任务执行沿用设计稿中的示例数据与模拟逻辑，尚未调用真实的 `restic` 命令。
+按 `resticui_restic.html` 设计稿的布局，用 [AwAUI](https://github.com/AwAUI/AwAUI) 0.2.26 + [AwA.Arc](https://github.com/AwAUI/AwA.Arc) 0.1.17（Tailwind v4 + Lucide）实现的 Restic 备份管理桌面程序，视觉采用 Arc 原生风格（Neutral 强调色、Compact 密度）。界面上的每个操作都调用本机的 `restic`；仓库、计划、全局排除规则和任务历史保存在本地配置目录（见「配置与数据」）。
 
 ## 运行
 
 ```sh
-dotnet run --project src/RestDeck              # 启动桌面程序
+dotnet run --project src/RestDeck              # 启动桌面程序（使用 ~/.config/resticui）
+RESTDECK_CONFIG_DIR=/tmp/restdeck-try dotnet run --project src/RestDeck
+                                                # 用另一个配置目录试用，不碰正式配置
 dotnet run --project src/RestDeck -- --devtools # 同时打开 F12 DevTools
-dotnet test                                     # 单元测试 + headless 交互测试
+dotnet test                                     # 单元测试 + headless 交互测试 + 真实 restic 集成测试
 dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots+explorer+dark
-                                                # 无窗口渲染 PNG 截图（场景见 tools/RestDeck.Preview/Program.cs）
+                                                # 无窗口渲染 PNG 截图，使用示例数据（场景见 tools/RestDeck.Preview/Program.cs）
 ```
 
-需要 .NET SDK 10（`global.json`）。
+需要 .NET SDK 10（`global.json`）和 restic（`brew install restic`）。集成测试在找不到 restic 时跳过。
+
+## 配置与数据
+
+- **配置目录**：默认 `~/.config/resticui/`；设置环境变量 `RESTDECK_CONFIG_DIR` 可以换一个目录（空值视为未设置）。目录权限 `700`，文件权限 `600`，每次修改后立即原子写入。
+  - `config.json`：仓库、计划、全局排除规则、可选的 restic 路径（`resticPath`），以及首次启动时记录的主机名（备份一律带 `--host <该值>`）。无法解析时改名为 `config.json.broken-<时间>`，以空配置启动并提示。
+  - `tasks.json`：任务历史，最多 200 条，每条日志保留末尾 2000 行。
+  - `excludes/`：规则较多或含 `!` 时生成的排除规则文件。
+  - `instance.lock`：同一个配置目录只能打开一个 RestDeck，第二个实例只显示"RestDeck 已在运行中"提示窗口。
+- **密码明文保存**：仓库密码、Access Key、Secret 以明文写在 `config.json` 中（不使用钥匙串），只靠文件权限保护。执行时通过环境变量传给 restic，不出现在命令预览、任务日志和 Toast 中。
+- **S3 兼容存储的地址模板**（后端类型选 S3）：
+  - Cloudflare R2：`s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket>`
+  - Backblaze B2：`s3:https://s3.<region>.backblazeb2.com/<bucket>`
+- **完全磁盘访问权限**：备份 `~/Documents`、`~/Desktop`、照片库等目录时，macOS 要求给启动 RestDeck 的程序（例如终端）授予"完全磁盘访问权限"。RestDeck 不会申请该权限；缺少权限时 restic 报出的 `operation not permitted` 会完整显示在任务日志里。部分文件读不到时备份以"有警告"结束，并跳过本次保留策略清理。
+- **定时计划只在程序打开期间执行**：关闭窗口后不再执行；错过的执行时间点（睡眠或程序未打开期间）不补跑。
+- **restic 查找顺序**：`config.json` 中的 `resticPath` → `PATH` → `/opt/homebrew/bin/restic` → `/usr/local/bin/restic`。从 Finder 启动时 `PATH` 很短，靠后两项兜底。
+- **退出**：有任务在运行时关闭窗口，会先向 restic 发送 SIGINT，最多等 10 秒，再把该任务记为"已停止"。
 
 ## 结构
 
 | 路径 | 内容 |
 |---|---|
-| `src/RestDeck/Shell.awaui` | 外壳：侧栏 + 顶栏 + 任务横幅 + 视图切换 + 弹窗/抽屉/Toast |
+| `src/RestDeck/Program.cs` | 入口：选择配置目录、单实例锁、创建 `AppStore`、退出时停止运行中的任务 |
+| `src/RestDeck/Shell.awaui` | 外壳：侧栏 + 顶栏 + restic 缺失提示 + 任务横幅 + 视图切换 + 弹窗/抽屉/Toast |
 | `src/RestDeck/Views/` | 概览、备份计划、快照与恢复、仓库管理、任务与日志、全局排除规则 |
-| `src/RestDeck/Dialogs/` | 计划编辑、恢复、添加仓库弹窗；快照文件浏览抽屉 |
-| `src/RestDeck/Services/AppStore.cs` | 全部状态（`State<T>`）与行为，含模拟任务引擎 |
-| `src/RestDeck/Services/MockData.cs` | 设计稿示例数据 |
-| `src/RestDeck/Services/ResticCli.cs` | 等效 CLI 命令预览、Cron 描述、路径工具 |
+| `src/RestDeck/Dialogs/` | 计划编辑、恢复、仓库（连接/新建/编辑）、确认弹窗；快照文件浏览抽屉 |
+| `src/RestDeck/Components/` | 侧栏、顶栏、任务横幅、状态徽标；第二个实例的提示窗口（`AlreadyRunning.awaui`） |
+| `src/RestDeck/Services/AppStore.cs` | 状态（`State<T>`）、配置读写与通用行为 |
+| `src/RestDeck/Services/AppStore.*.cs` | `Jobs` 任务队列、进度、停止与退出处理；`Repos` 仓库刷新与增删改；`Plans` 计划与保留策略；`Snapshots` 浏览、恢复与 Forget；`Schedule` 定时调度；`Overview` 概览统计 |
+| `src/RestDeck/Services/ConfigStore.cs` | `config.json` / `tasks.json` 持久化与单实例锁（`FileConfigStore`）；内存实现 `MemoryConfigStore` |
+| `src/RestDeck/Services/ResticRunner.cs` | 查找 restic、以子进程运行（凭据走环境变量、stdin 关闭）、SIGINT 停止 |
+| `src/RestDeck/Services/ResticCli.cs` | restic 参数构造与命令预览、Cron 描述、路径工具 |
+| `src/RestDeck/Services/ResticJson.cs` | 解析 restic 的 JSON 输出（进度、汇总、快照、统计、目录列表） |
+| `src/RestDeck/Services/CronSchedule.cs` | 用 Cronos 计算下次执行时间 |
+| `src/RestDeck/Services/Fmt.cs` | 字节、时长、相对时间等格式化 |
+| `src/RestDeck/Services/MockData.cs`、`DemoResticRunner.cs` | 设计稿示例数据与假 restic，只供 Preview 工具和测试使用 |
 | `src/RestDeck/Ui.cs` | 复用的 Tailwind 类名常量（Arc 语义 token） |
 | `src/RestDeck/Fonts/` | Inter、JetBrains Mono 静态 TTF（OFL） |
+| `tests/RestDeck.Tests/` | 单元测试、headless 交互测试；`ResticRunnerTests`、`EndToEndTests` 在临时目录里调用真实 restic |
+| `tools/RestDeck.Preview/` | 无窗口截图工具 |
 
 ## 排除规则
 

@@ -7,18 +7,6 @@ namespace RestDeck.Services;
 /// <summary>Sample data transcribed from the resticui_restic.html design.</summary>
 public static class MockData
 {
-    public static readonly IReadOnlyList<NavItem> NavItems =
-    [
-        new("overview", "概览", "Overview"),
-        new("plans", "备份计划", "Plans"),
-        new("snapshots", "快照与恢复", "Snapshots"),
-        new("repos", "仓库管理", "Repositories"),
-        new("tasks", "任务与日志", "Tasks & CLI"),
-    ];
-
-    /// <summary>Sidebar "全局设置" entry, listed apart from the main navigation.</summary>
-    public static readonly NavItem ExcludesNav = new("excludes", "全局排除规则", "Global Excludes");
-
     public static IReadOnlyList<Repository> Repos() =>
     [
         new("prod-s3-r2", "prod-s3-r2", "Cloudflare R2 (S3)", "S3",

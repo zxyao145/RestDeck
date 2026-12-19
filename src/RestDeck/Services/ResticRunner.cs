@@ -63,6 +63,7 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
         var psi = new ProcessStartInfo(exe)
         {
             UseShellExecute = false,
+            RedirectStandardInput = true, // closed right after start: restic fails fast instead of prompting for a password
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
@@ -81,6 +82,7 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
         {
             return new ResticResult(127, "", NotFound);
         }
+        proc.StandardInput.Close();
 
         var stdout = onStdoutLine is null ? new StringBuilder() : null;
         var stderr = new Queue<string>();

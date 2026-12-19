@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using AwA.Arc;
 using AwAUI.UI;
@@ -15,6 +16,21 @@ public static class ViewIds
     public const string Repos = "repos";
     public const string Tasks = "tasks";
     public const string Excludes = "excludes";
+}
+
+/// <summary>The sidebar's views in order; <see cref="Excludes"/> is listed apart, under "全局设置".</summary>
+public static class Nav
+{
+    public static readonly IReadOnlyList<NavItem> Items =
+    [
+        new(ViewIds.Overview, "概览", "Overview"),
+        new(ViewIds.Plans, "备份计划", "Plans"),
+        new(ViewIds.Snapshots, "快照与恢复", "Snapshots"),
+        new(ViewIds.Repos, "仓库管理", "Repositories"),
+        new(ViewIds.Tasks, "任务与日志", "Tasks & CLI"),
+    ];
+
+    public static readonly NavItem Excludes = new(ViewIds.Excludes, "全局排除规则", "Global Excludes");
 }
 
 public enum ToastTone { Zinc, Emerald, Amber }
@@ -99,7 +115,7 @@ public sealed partial class AppStore
         _started = true;
         var (config, warning) = _configStore.LoadConfig();
         _config = config;
-        if (warning is not null) Toast(warning, ToastTone.Amber);
+        if (warning is not null) Toast(warning, ToastTone.Amber, durationMs: 10_000); // names where the broken file went: give time to read it
 
         var tasks = _configStore.LoadTasks()
             .Select(t => t.Status == JobStatus.Running
@@ -140,6 +156,24 @@ public sealed partial class AppStore
             RebuildPlans();
         });
         foreach (string id in added) _ = RefreshRepoAsync(id);
+    }
+
+    /// <summary>
+    /// <see cref="UpdateConfig"/> for user actions: when the config cannot be written, says so in a toast and returns false,
+    /// with the config and state unchanged.
+    /// </summary>
+    bool TryUpdateConfig(Func<AppConfig, AppConfig> change)
+    {
+        try
+        {
+            UpdateConfig(change);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Toast($"配置保存失败：{e.Message}", ToastTone.Amber);
+            return false;
+        }
     }
 
     /// <summary>
@@ -184,7 +218,7 @@ public sealed partial class AppStore
         get
         {
             string id = CurrentView.Value;
-            var item = MockData.NavItems.Append(MockData.ExcludesNav).FirstOrDefault(n => n.Id == id) ?? MockData.NavItems[0];
+            var item = Nav.Items.Append(Nav.Excludes).FirstOrDefault(n => n.Id == id) ?? Nav.Items[0];
             return $"{item.Label} ({item.En})";
         }
     }
@@ -223,11 +257,11 @@ public sealed partial class AppStore
 
     // ---------------------------------------------------------------- toast & clipboard
 
-    public void Toast(string message, ToastTone tone = ToastTone.Zinc) =>
+    public void Toast(string message, ToastTone tone = ToastTone.Zinc, int durationMs = 2600) =>
         Toasts.Show(new ToastOptions
         {
             Title = message,
-            DurationMs = 2600,
+            DurationMs = durationMs,
             Tone = tone switch
             {
                 ToastTone.Emerald => AwA.Arc.ToastTone.Success,
@@ -272,10 +306,10 @@ public sealed partial class AppStore
         var lines = ResticCli.SplitLines(text);
         Reactive.Batch(() =>
         {
-            UpdateConfig(c => c with { GlobalExcludes = lines });
+            if (!TryUpdateConfig(c => c with { GlobalExcludes = lines })) return; // the draft stays for a retry
             GlobalExcludes.Value = lines;
             GlobalExcludesDraft.Value = null;
+            Toast($"全局排除规则已保存 ({ResticCli.ExcludeRules(lines).Count} 条)", ToastTone.Emerald);
         });
-        Toast($"全局排除规则已保存 ({ResticCli.ExcludeRules(lines).Count} 条)", ToastTone.Emerald);
     }
 }

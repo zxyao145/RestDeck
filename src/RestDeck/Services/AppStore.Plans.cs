@@ -123,15 +123,15 @@ public sealed partial class AppStore
 
         Reactive.Batch(() =>
         {
-            UpdateConfig(cfg => cfg with
+            if (!TryUpdateConfig(cfg => cfg with
             {
                 Plans = cfg.Plans.Any(p => p.Id == plan.Id)
                     ? cfg.Plans.Select(p => p.Id == plan.Id ? plan : p).ToArray()
                     : [.. cfg.Plans, plan],
-            });
+            })) return; // the dialog stays open for a retry
             PlanEditor.Value = null;
+            Toast($"备份计划 {plan.Name} 已保存", ToastTone.Emerald);
         });
-        Toast($"备份计划 {plan.Name} 已保存", ToastTone.Emerald);
     }
 
     /// <summary>Why the plan cannot be saved, or null. An invalid cron is allowed: such a plan is saved but never scheduled.</summary>
@@ -169,8 +169,8 @@ public sealed partial class AppStore
         RequestConfirm(new ConfirmRequest($"删除备份计划 {plan.Name}？",
             "只删除计划配置，已产生的快照会保留；排队中尚未开始的执行会一并取消。", "删除", () =>
             {
+                if (!TryUpdateConfig(c => c with { Plans = c.Plans.Where(p => p.Id != planId).ToArray() })) return;
                 RemoveQueued(spec => spec.PlanId == planId);
-                UpdateConfig(c => c with { Plans = c.Plans.Where(p => p.Id != planId).ToArray() });
                 Toast($"备份计划 {plan.Name} 已删除", ToastTone.Emerald);
             }));
     }

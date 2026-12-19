@@ -1,0 +1,13 @@
+@* The second instance's whole window (see AlreadyRunningApp). *@
+<div class="flex h-full w-full items-center bg-background p-4 font-sans text-[13px] text-foreground">
+    <Alert Tone="AlertTone.Warning" Title="RestDeck 已在运行中，请切换到已打开的窗口。" />
+</div>
+
+@code {
+    protected override void OnMount()
+    {
+        if (Root is not { } root) return;
+        ArcTheme.Attach(root);
+        ArcTheme.Apply(t => t.Compact().Accent(ArcAccentPreset.Neutral));
+    }
+}

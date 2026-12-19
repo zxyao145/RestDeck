@@ -72,6 +72,21 @@ public class ResticRunnerTests : IDisposable
         Assert.Equal(1, calls);
     }
 
+    [Fact]
+    public async Task Stdin_is_closed_so_restic_can_never_wait_on_a_prompt()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string fake = Path.Combine(_tmp, "fake", "restic");
+        Touch(fake);
+        // The test host's own stdin may be /dev/null (EOF too), so the script also checks it was handed a pipe.
+        File.WriteAllText(fake, "#!/bin/sh\ntest -p /dev/stdin || { echo 'stdin is not a pipe' >&2; exit 2; }\ncat >/dev/null\necho eof\n");
+
+        var r = await new ProcessResticRunner(() => fake).RunAsync(new ResticCall(["x"]), Repo("r", "pw"))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal((0, "eof", ""), (r.ExitCode, r.Stdout.Trim(), r.Stderr));
+    }
+
     [RequiresResticFact]
     public async Task Roundtrip_with_space_and_cjk_path()
     {

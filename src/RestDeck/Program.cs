@@ -7,6 +7,7 @@ using AwAUI.DevTools;
 using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.UI;
+using RestDeck.Components;
 using RestDeck.Services;
 
 namespace RestDeck;
@@ -18,6 +19,10 @@ public static class Program
         bool preferGpu = Array.IndexOf(args, "--software") < 0;
         bool openDevTools = Array.IndexOf(args, "--devtools") >= 0;
 
+        var config = new FileConfigStore(ConfigDir(Environment.GetEnvironmentVariable("RESTDECK_CONFIG_DIR")));
+        // One instance per config dir: a second would run every schedule twice and race on config.json. Held until Main returns.
+        using var instanceLock = config.TryAcquireInstanceLock();
+
         return AwAppBuilder.Create()
             .UsePlatformDetect()
             .UseGpuRenderer(preferGpu)
@@ -27,8 +32,11 @@ public static class Program
                 var panel = DevToolsPanel.Attach(host, ctx.Platform, ctx.Renderer, ctx.TextEngine);
                 if (openDevTools) panel.Open();
             })
-            .Run<RestDeckApp>(args);
+            .RunApplication(instanceLock is null ? new AlreadyRunningApp() : new RestDeckApp { ConfigStore = config }, args);
     }
+
+    /// <summary>The <c>RESTDECK_CONFIG_DIR</c> value when it is set and not empty, else <c>~/.config/resticui</c>.</summary>
+    internal static string ConfigDir(string? env) => env is { Length: > 0 } dir ? dir : FileConfigStore.DefaultDir();
 
     /// <summary>
     /// Bundled Inter + JetBrains Mono (static TTFs, as the design specifies). Generic families are remapped
@@ -48,8 +56,13 @@ public static class Program
 
 public sealed class RestDeckApp : Application
 {
-    /// <summary>Optional pre-built store (used by headless previews); otherwise created on the UI thread.</summary>
+    /// <summary>Optional pre-built store (used by headless previews and tests); otherwise created on the UI thread over <see cref="ConfigStore"/>.</summary>
     public AppStore? Store { get; init; }
+
+    /// <summary>The on-disk config and task history the app's own store uses when <see cref="Store"/> is null.</summary>
+    public IConfigStore? ConfigStore { get; init; }
+
+    AppStore? _store;
 
     public override void Initialize()
     {
@@ -61,8 +74,11 @@ public sealed class RestDeckApp : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        // Not wired to the on-disk config and the real restic runner yet: starts empty and every call succeeds.
-        var store = Store ?? new AppStore(new MemoryConfigStore(), new DemoResticRunner());
+        AppStore store = null!;
+        // The runner looks the restic path up in the store's config on every call, so a changed path applies at once.
+        store = Store ?? new AppStore(ConfigStore ?? throw new InvalidOperationException("RestDeckApp needs a Store or a ConfigStore."),
+            new ProcessResticRunner(() => store.ResticPathOverride));
+        _store = store;
         switch (Lifetime)
         {
             case DesktopApplicationLifetime desktop:
@@ -82,5 +98,33 @@ public sealed class RestDeckApp : Application
                 singleView.MainView = new Shell { Store = store };
                 break;
         }
+    }
+
+    /// <summary>Stops a running job (SIGINT, so restic releases its lock) and records it as cancelled before the process ends.</summary>
+    public override void OnExit(int exitCode) => _store?.Shutdown();
+}
+
+/// <summary>What a second instance shows instead of the console while another one holds the config dir; closing it exits.</summary>
+public sealed class AlreadyRunningApp : Application
+{
+    public override void Initialize()
+    {
+        ArcControls.Register();
+        TailwindStyles.Register();
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (Lifetime is not DesktopApplicationLifetime desktop) return;
+        desktop.MainWindow = new Window(new WindowOptions
+        {
+            Title = "RestDeck",
+            Size = new Size(420, 160),
+            Resizable = false,
+            StartupLocation = WindowStartupLocation.CenterScreen,
+        })
+        {
+            Content = new AlreadyRunning(),
+        };
     }
 }

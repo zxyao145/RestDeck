@@ -1,4 +1,4 @@
-@* Left sidebar (220px): brand, repository context selector, navigation, daemon status + theme toggle. *@
+@* Left sidebar (220px): brand, repository context selector, navigation, restic status + theme toggle. *@
 @using UIButton = AwAUI.UI.Button
 <div class="flex h-full w-[220px] shrink-0 flex-col border-r border-border bg-surface">
     <div class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3.5">
@@ -6,7 +6,6 @@
             <Icon Document="@AppIcons.ShieldCheck" Class="size-3.5" />
         </div>
         <text class="text-[14px] font-semibold tracking-tight">ResticUI</text>
-        <Badge Class="@Ui.BadgeMono">v0.17.3</Badge>
     </div>
 
     <div class="border-b border-border p-2.5">
@@ -15,7 +14,7 @@
     </div>
 
     <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
-        @foreach (var item in MockData.NavItems)
+        @foreach (var item in Nav.Items)
         {
             bool active = Store.CurrentView.Value == item.Id;
             <UIButton @key="item.Id" Class="@(active ? NavActive : NavIdle)" OnClick="@(_ => Store.SwitchView(item.Id))">
@@ -32,7 +31,7 @@
         <UIButton Class="@(excludesActive ? NavActive : NavIdle)" OnClick="@(_ => Store.SwitchView(ViewIds.Excludes))">
             <div class="flex items-center gap-2">
                 <Icon Document="@AppIcons.Scissors" Class="size-3.5" />
-                <text>@MockData.ExcludesNav.Label</text>
+                <text>@Nav.Excludes.Label</text>
             </div>
             <text class="text-[10px] text-muted">@(ResticCli.ExcludeRules(Store.GlobalExcludes.Value).Count + " 条")</text>
         </UIButton>
@@ -40,14 +39,8 @@
 
     <div class="flex items-center justify-between border-t border-border p-2.5">
         <div class="flex items-center gap-2">
-            <div class="relative flex size-2">
-                <div class="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-75"></div>
-                <div class="relative inline-flex size-2 rounded-full bg-success"></div>
-            </div>
-            <div class="leading-tight">
-                <text class="text-[11px] font-medium text-secondary">Daemon Online</text>
-                <text class="font-mono text-[10px] text-muted">PID 4821 · 0.4% CPU</text>
-            </div>
+            <div class="@(Store.ResticMissing.Value ? "size-2 rounded-full bg-warning" : "size-2 rounded-full bg-success")"></div>
+            <text class="text-[11px] font-medium text-secondary">@(Store.ResticMissing.Value ? "未找到 restic" : "restic 已就绪")</text>
         </div>
         <ThemeSwitcher IsIconOnly="true" Size="ControlSize.Small" title="切换深浅色主题" OnToggle="SetDark" />
     </div>

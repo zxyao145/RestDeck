@@ -187,6 +187,38 @@ public class JobEngineTests
     }
 
     [Fact]
+    public async Task Shutdown_cancels_the_job_and_saves_it_without_the_ui_thread()
+    {
+        var (s, runner, config) = Create();
+        var posted = new BlockingCollection<Action>();
+        s.UiPost = posted.Add; // like the app: OnExit holds the UI thread, so the job's posted finish never runs
+        runner.Hold = true;
+        Assert.True(s.RunJob("check", "Repository Check", "r1"));
+        Assert.True(s.EnqueueJob(Backup(), scheduled: true));
+
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        await Task.Run(s.Shutdown).WaitAsync(TimeSpan.FromSeconds(15)); // a deadlock fails here instead of hanging the run
+        Assert.InRange(elapsed.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5)); // restic exited at once; no waiting out the 10 s bound
+
+        var saved = Assert.Single(config.Tasks); // the queued backup never started
+        Assert.Equal(("check", JobStatus.Cancelled), (saved.Type, saved.Status));
+
+        while (posted.TryTake(out var update)) update(); // even if the UI ran again, nothing new starts
+        Assert.Single(JobCalls(runner));
+        Assert.Equal(JobStatus.Cancelled, s.Tasks.Value[0].Status);
+    }
+
+    [Fact]
+    public void Shutdown_without_a_job_writes_nothing()
+    {
+        // Before Start the store's history is empty; saving it then would wipe tasks.json.
+        var config = new MemoryConfigStore(new AppConfig("host-a", null, [R1], [], []),
+            [new TaskRecord("t1", "check", "Repository Check", "r1", JobStatus.Success, "2026-12-18 02:00:00", "1s", "-", "", new TaskStats(0, 0, 0, 0, "-", "-"), "")]);
+        new AppStore(config, new FakeResticRunner()).Shutdown();
+        Assert.Equal(["t1"], config.Tasks.Select(t => t.Id));
+    }
+
+    [Fact]
     public async Task Stop_between_steps_skips_the_remaining_restic_calls()
     {
         var (s, runner, _) = Create();

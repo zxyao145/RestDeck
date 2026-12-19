@@ -370,11 +370,11 @@ public sealed partial class AppStore
                 if (RemoveBlocker(repoId) is { } now) { Toast(now, ToastTone.Amber); return; }
                 Reactive.Batch(() =>
                 {
-                    UpdateConfig(c => c with { Repos = c.Repos.Where(r => r.Id != repoId).ToArray() });
+                    if (!TryUpdateConfig(c => c with { Repos = c.Repos.Where(r => r.Id != repoId).ToArray() })) return;
                     Snapshots.Value = Snapshots.Peek().Where(s => s.Repo != repoId).ToArray();
                     if (SelectedRepo.Peek() == repoId) SelectedRepo.Value = "all";
+                    Toast($"仓库 {repoId} 已移除", ToastTone.Emerald);
                 });
-                Toast($"仓库 {repoId} 已移除", ToastTone.Emerald);
             }));
     }
 

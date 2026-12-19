@@ -20,6 +20,7 @@ internal sealed record JobSpec(string Type, string PlanName, string RepoId, stri
 public sealed partial class AppStore
 {
     const string BusyMessage = "已有任务正在执行中，请稍候";
+    static readonly TimeSpan ShutdownWait = TimeSpan.FromSeconds(10);
 
     // _active, _queue, _idle and _lastTaskMs are guarded by _jobLock: in tests (UiPost null) jobs finish on pool threads.
     readonly Lock _jobLock = new();
@@ -123,6 +124,32 @@ public sealed partial class AppStore
         if (run is null || ActiveJob.Peek() is not { Stopping: false } job || job.TaskId != run.TaskId) return;
         ActiveJob.Value = job with { Stopping = true };
         run.Stop();
+    }
+
+    /// <summary>
+    /// For app exit, on the UI thread: drops the queue, stops the running job (SIGINT) and waits up to 10 s for its restic
+    /// process to exit, then records the job as Cancelled and saves the history. It cannot wait for the job's own finish,
+    /// which is posted to this same thread. Never throws.
+    /// </summary>
+    public void Shutdown()
+    {
+        JobRun? run;
+        lock (_jobLock)
+        {
+            run = _active;
+            _queue.Clear();
+            QueueLength.Value = 0;
+        }
+        if (run is null) return; // nothing to record; before Start the history in memory is empty and must not be saved
+
+        try
+        {
+            run.Stop();
+            run.LastCall?.Wait(ShutdownWait);
+        }
+        catch (Exception) { } // restic's outcome no longer changes what is recorded
+        UpdateTask(run.TaskId, t => t with { Status = JobStatus.Cancelled, Duration = Fmt.Duration(_now() - run.StartedAt) });
+        SaveTaskHistory();
     }
 
     /// <summary>Task ids are <c>task-&lt;unix ms&gt;</c>, bumped when two jobs are enqueued in the same millisecond.</summary>
@@ -254,6 +281,7 @@ internal sealed class JobRun
     // Written by the runner's stdout callback, which runs on one thread at a time and has returned before Restic reads them.
     ResticStatus? _pendingStatus;
     long _lastProgress;
+    volatile Task? _lastCall;
 
     internal JobRun(AppStore store, IResticRunner runner, string taskId, string repoId, RepoConfig? repo, DateTimeOffset startedAt)
     {
@@ -280,6 +308,9 @@ internal sealed class JobRun
 
     internal void Stop() => _cts.Cancel();
 
+    /// <summary>The runner task of the latest restic call (null before the first); it completes once that restic process has exited.</summary>
+    internal Task? LastCall => _lastCall;
+
     /// <summary>
     /// Runs restic on the job's repo and appends <paramref name="call"/>'s display to the task's command. With
     /// <paramref name="json"/>, status lines drive the banner and summary/error lines go to the log and stats;
@@ -297,7 +328,9 @@ internal sealed class JobRun
             _store.UpdateActiveJob(TaskId, j => j with { Progress = 0, CurrentFile = string.Empty, Stats = string.Empty, Indeterminate = !json });
         });
 
-        var result = await _runner.RunAsync(call, _repo, json ? OnJsonLine : null, Cancel).ConfigureAwait(false);
+        var running = _runner.RunAsync(call, _repo, json ? OnJsonLine : null, Cancel);
+        _lastCall = running;
+        var result = await running.ConfigureAwait(false);
         if (json) PublishProgress(); // the throttle may still hold the latest status
 
         if (result.Stdout.Length > 0) Log(result.Stdout);
