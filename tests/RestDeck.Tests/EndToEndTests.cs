@@ -214,6 +214,48 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Null(_ui.Error);
     }
 
+    [RequiresResticFact]
+    public async Task Plan_retention_forgets_only_its_own_snapshots_and_check_passes()
+    {
+        string configDir = Path.Combine(_tmp, "cfg"), repoDir = Path.Combine(_tmp, "repo");
+        string src = Path.Combine(_tmp, "src");
+        Directory.CreateDirectory(src);
+        File.WriteAllText(Path.Combine(src, "a.txt"), "same host, same paths for every snapshot");
+
+        var s = await StartWithRepo(configDir, repoDir, Plan("plan-a", src, keepLast: 1), Plan("plan-b", src, keepLast: 0));
+        var repo = Local with { Uri = repoDir };
+        var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
+
+        await RunPlanToEnd(s, "plan-b");
+        await RunPlanToEnd(s, "plan-b");
+        var cli = await _runner.RunAsync(ResticCli.Call(repoArgs, "backup", src, "--host", Host), repo); // made outside RestDeck: untagged
+        Assert.True(cli.ExitCode == 0, cli.Stderr);
+        await RunPlanToEnd(s, "plan-a");
+        await RunPlanToEnd(s, "plan-a"); // its forget --keep-last 1 runs over the four snapshots of this host and path
+
+        var list = await _runner.RunAsync(ResticCli.Call(repoArgs, "snapshots", "--json", "--no-lock"), repo);
+        Assert.Equal(0, list.ExitCode);
+        using var doc = System.Text.Json.JsonDocument.Parse(list.Stdout);
+        var tags = doc.RootElement.EnumerateArray()
+            .Select(x => x.TryGetProperty("tags", out var t) ? string.Join(',', t.EnumerateArray().Select(e => e.GetString())) : "")
+            .ToList();
+        Assert.Equal(1, tags.Count(t => t == "restdeck-plan=plan-a"));
+        Assert.Equal(2, tags.Count(t => t == "restdeck-plan=plan-b"));
+        Assert.Equal(1, tags.Count(t => t == ""));
+        Assert.Equal(4, tags.Count);
+        await _ui.Run(() => Assert.Contains("forget --tag restdeck-plan=plan-a --keep-last 1 --prune", s.Tasks.Value[0].Command));
+
+        await _ui.Run(() => Assert.True(s.CheckRepo(Local.Id)));
+        await (await _ui.Run(s.WhenIdle)).WaitAsync(Timeout);
+        await _ui.Run(() =>
+        {
+            var check = s.Tasks.Value[0];
+            Assert.Equal("check", check.Type);
+            Assert.True(check.Status == JobStatus.Success, check.Logs);
+        });
+        Assert.Null(_ui.Error);
+    }
+
     /// <summary>A dedicated thread that runs posted actions in order, standing in for the UI thread.</summary>
     sealed class UiPump : IDisposable
     {
