@@ -64,6 +64,18 @@ public class ResticCliTests
     }
 
     [Fact]
+    public void PlanPreview_quotes_exclude_file_path_with_spaces_consistently()
+    {
+        const string file = "/Users/a b/excludes/app.exclude";
+        string[] rules = ["bin/", "!obj/"];
+        var backup = ResticCli.Backup(Repo, "h", "p", ["/opt/app"], rules, file, []);
+        string preview = ResticCli.PlanPreview(backup, null, rules, file);
+        Assert.Contains("mkdir -p \"/Users/a b/excludes\"\n", preview);
+        Assert.Contains("cat > \"/Users/a b/excludes/app.exclude\" <<'EOF'\n", preview);
+        Assert.Contains("  --exclude-file \"/Users/a b/excludes/app.exclude\" \\\n", preview);
+    }
+
+    [Fact]
     public void Restore_args()
     {
         Assert.Equal(

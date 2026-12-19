@@ -127,7 +127,7 @@ public static class ResticCli
         if (excludeFile is not null)
         {
             string dir = System.IO.Path.GetDirectoryName(excludeFile) ?? string.Empty;
-            writeStep = $"# 0. 写入排除规则文件 ({excludeRules.Count} 条)\nmkdir -p {dir}\ncat > {excludeFile} <<'EOF'\n{string.Join('\n', excludeRules)}\nEOF\n\n";
+            writeStep = $"# 0. 写入排除规则文件 ({excludeRules.Count} 条)\nmkdir -p {ResticCall.Quote(dir)}\ncat > {ResticCall.Quote(excludeFile)} <<'EOF'\n{string.Join('\n', excludeRules)}\nEOF\n\n";
         }
 
         var args = backup.Args;
