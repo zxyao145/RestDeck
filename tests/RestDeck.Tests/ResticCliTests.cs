@@ -84,6 +84,15 @@ public class ResticCliTests
     }
 
     [Fact]
+    public void LiteralPattern_escapes_restic_glob_characters()
+    {
+        Assert.Equal(@"/a/b\*c\?d\[e\]f\\g, h {i} !j", ResticCli.LiteralPattern(@"/a/b*c?d[e]f\g, h {i} !j"));
+        // The CLI preview quotes the escaped pattern so a shell passes it on unchanged.
+        Assert.Equal(@"restic -r /mnt/x restore a1 --target /t --overwrite always --include ""/s/photo\\[1\\].jpg"" --json",
+            ResticCli.Restore(Repo, "a1", "/t", [ResticCli.LiteralPattern("/s/photo[1].jpg")], "always", false).Display);
+    }
+
+    [Fact]
     public void RepoArgs_expands_local_path_and_adds_sftp_key()
     {
         Assert.Equal(["-r", "/Users/me/backup"], ResticCli.RepoArgs(new RepoConfig("l", "Local", "~/backup", "pw"), "/Users/me"));

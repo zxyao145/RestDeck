@@ -60,6 +60,21 @@ public static class ResticCli
     public static string ExpandHome(string path, string home) =>
         path == "~" ? home : path.StartsWith("~/", StringComparison.Ordinal) ? home + path[1..] : path;
 
+    /// <summary>
+    /// The pattern that matches <paramref name="path"/> and nothing else: restic 0.20 matches --include/--exclude
+    /// patterns segment by segment with Go's filepath.Match, where <c>* ? [ ]</c> are wildcards and <c>\</c> escapes.
+    /// </summary>
+    public static string LiteralPattern(string path)
+    {
+        var sb = new System.Text.StringBuilder(path.Length);
+        foreach (char c in path)
+        {
+            if (c is '*' or '?' or '[' or ']' or '\\') sb.Append('\\');
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
     public static bool IsUsablePath(string path) => path.StartsWith('/') || path == "~" || path.StartsWith("~/", StringComparison.Ordinal);
 
     public static IReadOnlyList<string> RepoArgs(RepoConfig repo, string home)

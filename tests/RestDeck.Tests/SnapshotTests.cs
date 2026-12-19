@@ -190,6 +190,59 @@ public class SnapshotTests
         Assert.Contains("恢复完成：4/4 个文件，12 B", task.Logs);
     }
 
+    static string[] Includes(ResticCall c) =>
+        c.Args.Select((a, i) => (a, i)).Where(x => x.a == "--include").Select(x => c.Args[x.i + 1]).ToArray();
+
+    [Fact]
+    public async Task Explorer_selection_restores_each_path_literally()
+    {
+        // Joined with ", " and split back, "Invoice, Jan.pdf" became two patterns; as a glob, photo[1].jpg matched photo1.jpg.
+        var (s, runner) = Create();
+        s.OpenExplorer("7cd18ce9");
+        s.ToggleExplorerItem("/s/src/Invoice, Jan.pdf", true);
+        s.ToggleExplorerItem("/s/src/photo[1].jpg", true);
+        s.OpenRestoreFromExplorer();
+
+        var d = s.Restore.Value!;
+        Assert.Equal(["/s/src/Invoice, Jan.pdf", "/s/src/photo[1].jpg"], d.SelectedPaths);
+        string preview = s.RestorePreview(d);
+        s.ExecuteRestore();
+        await s.WhenIdle();
+
+        var call = Assert.Single(runner.Calls, c => c.Call.Args.Contains("restore")).Call;
+        Assert.Equal(["/s/src/Invoice, Jan.pdf", @"/s/src/photo\[1\].jpg"], Includes(call));
+        Assert.Equal(preview, s.Tasks.Value[0].Command);
+        Assert.Equal(JobStatus.Success, s.Tasks.Value[0].Status);
+    }
+
+    [Fact]
+    public async Task Restore_that_matches_nothing_is_a_warning_not_a_success()
+    {
+        var (s, runner) = Create();
+        runner.Respond = c => c.Args.Contains("restore") ? new FakeReply(Lines: ["""{"message_type":"summary"}"""]) : Respond(c);
+
+        async Task<TaskRecord> Run(string include, bool dryRun)
+        {
+            s.OpenRestore("7cd18ce9", include);
+            s.EditRestore(d => d with { DryRun = dryRun });
+            s.ExecuteRestore();
+            await s.WhenIdle();
+            return s.Tasks.Value[0];
+        }
+
+        var restore = await Run("/s/src/gone.txt", dryRun: false);
+        Assert.Equal(JobStatus.Warning, restore.Status);
+        Assert.EndsWith("恢复完成：0/0 个文件，0 B\n没有文件匹配所选路径", restore.Logs);
+
+        var dryRun = await Run("/s/src/gone.txt", dryRun: true);
+        Assert.Equal(JobStatus.Warning, dryRun.Status);
+        Assert.Contains("没有文件匹配所选路径", dryRun.Logs);
+
+        var whole = await Run("/", dryRun: false); // no include: an empty snapshot restores nothing, and that is no warning
+        Assert.Equal(JobStatus.Success, whole.Status);
+        Assert.DoesNotContain("没有文件匹配所选路径", whole.Logs);
+    }
+
     [Fact]
     public void Restore_of_root_has_no_include_and_missing_repo_previews_a_message()
     {

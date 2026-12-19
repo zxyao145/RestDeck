@@ -1,4 +1,4 @@
-@* Restore dialog: include paths, target, overwrite policy, dry-run, CLI preview. *@
+@* Restore dialog: include paths (the explorer selection read-only, or typed patterns), target, overwrite policy, dry-run, CLI preview. *@
 <Dialog Open="@(Store.Restore.Value is not null)" OnOpenChange="OnOpenChange">
     <DialogContent Class="max-w-[min(512px,calc(100%-2rem))]">
         @if (Store.Restore.Value is { } d)
@@ -13,9 +13,24 @@
                     <text class="font-mono font-semibold">@d.SnapshotId</text>
                 </div>
 
-                <Field Label="包含路径 (--include)" For="restore-include" Size="ControlSize.Small">
-                    <Input Id="restore-include" Value="@d.Include" ValueChanged="SetInclude" Size="ControlSize.Small" Class="font-mono" />
-                </Field>
+                @if (d.SelectedPaths is { } selected)
+                {
+                    @* The explorer's picks, restored exactly as named (not editable: a typed path would be a pattern). *@
+                    <Field Label="@($"包含路径 (--include，已选 {selected.Count} 项)")" Size="ControlSize.Small">
+                        <div class="flex max-h-32 flex-col gap-0.5 overflow-y-auto rounded-control border border-border-subtle bg-surface-muted px-3 py-2">
+                            @foreach (var path in selected)
+                            {
+                                <text @key="path" class="break-all font-mono text-xs">@path</text>
+                            }
+                        </div>
+                    </Field>
+                }
+                else
+                {
+                    <Field Label="包含路径 (--include)" For="restore-include" Size="ControlSize.Small">
+                        <Input Id="restore-include" Value="@d.Include" ValueChanged="SetInclude" Size="ControlSize.Small" Class="font-mono" />
+                    </Field>
+                }
 
                 <Field Label="恢复目标目录 (--target)" For="restore-target" Size="ControlSize.Small">
                     <Input Id="restore-target" Value="@d.Target" ValueChanged="SetTarget" Size="ControlSize.Small" Class="font-mono" />

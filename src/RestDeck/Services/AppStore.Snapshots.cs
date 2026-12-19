@@ -13,11 +13,17 @@ public sealed record DirListing(bool Loading, IReadOnlyList<FsEntry> Items, stri
 public sealed record ExplorerState(
     string SnapshotId, string CurrentPath, IReadOnlyList<string> Selected, IReadOnlyDictionary<string, DirListing> Dirs);
 
-public sealed record RestoreDraft(string SnapshotId, string Repo, string Include, string Target, string Overwrite, bool DryRun);
+/// <summary>
+/// The restore dialog's form. <see cref="SelectedPaths"/> is the explorer's selection, restored path by path exactly as
+/// named; without one, <see cref="Include"/> holds the user's comma-separated restic patterns.
+/// </summary>
+public sealed record RestoreDraft(
+    string SnapshotId, string Repo, string Include, string Target, string Overwrite, bool DryRun, IReadOnlyList<string>? SelectedPaths = null);
 
 public sealed partial class AppStore
 {
     public const string DefaultRestoreTarget = "~/Downloads/restic-restore";
+    const string NoMatchMessage = "没有文件匹配所选路径";
 
     const string RootPath = "/";
 
@@ -117,19 +123,21 @@ public sealed partial class AppStore
         Explorer.Value = e with { Selected = selected };
     }
 
+    /// <summary>Restores the selection, kept as a list (a name may contain ", "); with nothing selected, the directory on screen.</summary>
     public void OpenRestoreFromExplorer()
     {
         if (Explorer.Peek() is not { } e) return;
-        OpenRestore(e.SnapshotId, e.Selected.Count > 0 ? string.Join(", ", e.Selected) : e.CurrentPath);
+        if (e.Selected.Count > 0) OpenRestore(e.SnapshotId, string.Empty, [.. e.Selected]);
+        else OpenRestore(e.SnapshotId, e.CurrentPath);
     }
 
     // ---------------------------------------------------------------- restore & forget
 
-    public void OpenRestore(string snapshotId, string include)
+    public void OpenRestore(string snapshotId, string include, IReadOnlyList<string>? selectedPaths = null)
     {
         var snap = Snapshots.Peek().FirstOrDefault(s => s.Id == snapshotId);
         if (snap is null) return;
-        Restore.Value = new RestoreDraft(snapshotId, snap.Repo, include, DefaultRestoreTarget, "always", false);
+        Restore.Value = new RestoreDraft(snapshotId, snap.Repo, include, DefaultRestoreTarget, "always", false, selectedPaths);
     }
 
     public void EditRestore(Func<RestoreDraft, RestoreDraft> change)
@@ -137,13 +145,18 @@ public sealed partial class AppStore
         if (Restore.Peek() is { } d) Restore.Value = change(d);
     }
 
+    /// <summary>The --include patterns: each selected path made literal, or the typed patterns; none for "/".</summary>
+    static IReadOnlyList<string> RestoreIncludes(RestoreDraft d) =>
+        d.SelectedPaths is { } selected ? selected.Select(ResticCli.LiteralPattern).ToArray()
+        : d.Include.Trim() is { Length: > 0 } inc && inc != RootPath ? ResticCli.SplitCommas(inc)
+        : [];
+
     /// <summary>The restore the draft stands for; null when its repo no longer exists. Preview and run use this same call.</summary>
     ResticCall? RestoreCall(RestoreDraft d)
     {
         if (_config.Repos.FirstOrDefault(r => r.Id == d.Repo) is not { } repo) return null;
         string target = ResticCli.ExpandHome(string.IsNullOrWhiteSpace(d.Target) ? DefaultRestoreTarget : d.Target.Trim(), ResticCli.Home);
-        var includes = d.Include.Trim() is { Length: > 0 } inc && inc != RootPath ? ResticCli.SplitCommas(inc) : [];
-        return ResticCli.Restore(ResticCli.RepoArgs(repo, ResticCli.Home), d.SnapshotId, target, includes, d.Overwrite, d.DryRun);
+        return ResticCli.Restore(ResticCli.RepoArgs(repo, ResticCli.Home), d.SnapshotId, target, RestoreIncludes(d), d.Overwrite, d.DryRun);
     }
 
     public string RestorePreview(RestoreDraft d) => RestoreCall(d)?.Display ?? RepoMissing(d.Repo);
@@ -156,12 +169,20 @@ public sealed partial class AppStore
             Toast(RepoMissing(d.Repo), ToastTone.Amber);
             return;
         }
+        bool filtered = RestoreIncludes(d).Count > 0;
         bool started = EnqueueJob(new JobSpec("restore", $"Restore {d.SnapshotId}", d.Repo, null, async run =>
         {
             var result = await run.Restic(call, json: true);
-            if (run.LastRestoreSummary is { } s)
-                run.Log($"恢复完成：{s.FilesRestored}/{s.TotalFiles} 个文件，{Fmt.Bytes(s.BytesRestored)}");
-            return StatusForExit(result.ExitCode);
+            var status = StatusForExit(result.ExitCode);
+            if (run.LastRestoreSummary is not { } s) return status;
+            run.Log($"恢复完成：{s.FilesRestored}/{s.TotalFiles} 个文件，{Fmt.Bytes(s.BytesRestored)}");
+            // restic exits 0 when no path matched the includes (its summary is then empty); that is not a successful restore.
+            if (filtered && status == JobStatus.Success && s.FilesRestored == 0 && s.TotalFiles == 0)
+            {
+                run.Log(NoMatchMessage);
+                return JobStatus.Warning;
+            }
+            return status;
         }), scheduled: false);
         if (!started) return; // busy or no restic: keep the dialog so the user can retry
         Reactive.Batch(() =>

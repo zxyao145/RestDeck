@@ -143,6 +143,77 @@ public sealed class EndToEndTests : IAsyncLifetime
         Assert.Null(_ui.Error);
     }
 
+    const string Host = "e2e-host";
+    static readonly RepoConfig Local = new("local", "Local", "", "pw");
+
+    /// <summary>Inits a Local repo at <paramref name="repoDir"/>, writes a config holding it and the plans, and starts a store on it.</summary>
+    async Task<AppStore> StartWithRepo(string configDir, string repoDir, params PlanConfig[] plans)
+    {
+        var repo = Local with { Uri = repoDir };
+        Assert.Equal(0, (await _runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "init"), repo)).ExitCode);
+        new FileConfigStore(configDir).SaveConfig(new AppConfig(Host, null, [repo], plans, []));
+        return await _ui.Run(() => StartStore(configDir));
+    }
+
+    static PlanConfig Plan(string id, string src, int keepLast) =>
+        new(id, id, Local.Id, [src], [], "0 0 1 1 *", new Retention(keepLast, 0, 0, 0), []);
+
+    /// <summary>Runs the plan as a manual job and waits for it; it must succeed.</summary>
+    async Task RunPlanToEnd(AppStore s, string planId)
+    {
+        await _ui.Run(() => Assert.True(s.RunPlan(planId)));
+        await (await _ui.Run(s.WhenIdle)).WaitAsync(Timeout);
+        await _ui.Run(() =>
+        {
+            var run = s.Tasks.Value[0];
+            Assert.True(run.Status == JobStatus.Success, run.Logs);
+            Assert.Equal(planId, run.PlanId);
+        });
+    }
+
+    [RequiresResticFact]
+    public async Task Explorer_selection_restores_names_with_commas_and_brackets_exactly()
+    {
+        string configDir = Path.Combine(_tmp, "cfg"), repoDir = Path.Combine(_tmp, "repo"), outDir = Path.Combine(_tmp, "out");
+        string src = Path.Combine(_tmp, "src");
+        Directory.CreateDirectory(src);
+        // photo1.jpg matches the glob photo[1].jpg; "Invoice" is what splitting "Invoice, Jan.pdf" on the comma would ask for.
+        foreach (string name in new[] { "photo[1].jpg", "photo1.jpg", "Invoice, Jan.pdf", "Invoice" })
+            File.WriteAllText(Path.Combine(src, name), name);
+
+        var s = await StartWithRepo(configDir, repoDir, Plan("plan-docs", src, 0));
+        await RunPlanToEnd(s, "plan-docs");
+        await (await _ui.Run(() => s.RefreshRepoAsync(Local.Id))).WaitAsync(Timeout);
+
+        await _ui.Run(() =>
+        {
+            s.OpenExplorer(Assert.Single(s.Snapshots.Value).Id);
+            s.NavigateExplorer(src);
+        });
+        var listing = await Eventually(() => _ui.Run(() => s.ExplorerListing(src)), l => !l.Loading);
+        Assert.Null(listing.Error);
+
+        await _ui.Run(() =>
+        {
+            s.SetExplorerDirSelection([Path.Combine(src, "photo[1].jpg"), Path.Combine(src, "Invoice, Jan.pdf")]);
+            s.OpenRestoreFromExplorer();
+            s.EditRestore(d => d with { Target = outDir });
+            s.ExecuteRestore();
+        });
+        await (await _ui.Run(s.WhenIdle)).WaitAsync(Timeout);
+
+        await _ui.Run(() =>
+        {
+            var run = s.Tasks.Value[0];
+            Assert.True(run.Status == JobStatus.Success, run.Logs);
+            Assert.Equal("restore", run.Type);
+        });
+        Assert.Equal(["Invoice, Jan.pdf", "photo[1].jpg"],
+            Directory.GetFiles(Path.Join(outDir, src)).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal("photo[1].jpg", File.ReadAllText(Path.Join(outDir, src, "photo[1].jpg")));
+        Assert.Null(_ui.Error);
+    }
+
     /// <summary>A dedicated thread that runs posted actions in order, standing in for the UI thread.</summary>
     sealed class UiPump : IDisposable
     {
