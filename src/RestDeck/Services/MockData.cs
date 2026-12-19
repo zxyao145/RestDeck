@@ -90,13 +90,6 @@ public static class MockData
             "open repository\nrepository 3c91a4b8 opened (version 2, compression level auto)\nusing parent snapshot 5b81a3d4\nFiles:          19 new,    42 changed, 14201 unmodified\nDirs:            2 new,    14 changed,  1188 unmodified\nAdded to the repository: 18.204 MiB (6.112 MiB stored)\nprocessed 14262 files, 4.120 GiB in 0:06\nsnapshot 7c2e104b saved"),
     ];
 
-    /// <summary>7-run dedup growth chart: (day, raw %, dedup %).</summary>
-    public static readonly IReadOnlyList<(string Day, int Raw, int Dedup)> ChartData =
-    [
-        ("12/13", 72, 14), ("12/14", 78, 16), ("12/15", 81, 17), ("12/16", 85, 18),
-        ("12/17", 89, 19), ("12/18", 94, 20), ("12/19", 98, 21),
-    ];
-
     static FsEntry Dir(string name, string perm, string mtime) => new(name, true, perm, "-", mtime);
     static FsEntry File(string name, string perm, string size, string mtime) => new(name, false, perm, size, mtime);
 

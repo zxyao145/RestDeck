@@ -1,23 +1,20 @@
 @* VIEW 1: Overview — KPI cards, storage/dedup chart, repo distribution, recent operations. *@
 @{
+    var o = Store.Overview();
     var repos = Store.FilteredRepos();
-    var plans = Store.FilteredPlans();
     var tasks = Store.FilteredTasks();
-    string totalDedup = Ui.Fixed(repos.Sum(r => r.DedupSizeGB), 1);
-    string totalRaw = Ui.Fixed(repos.Sum(r => r.RawSizeGB) / 1000, 2);
-    int totalSnaps = repos.Sum(r => r.SnapshotsCount);
     var recent = tasks.Take(6).ToList();
 }
 <div class="mx-auto flex max-w-[1400px] flex-col gap-4">
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard Label="去重后存储 (Deduplicated)" Value="@(totalDedup + " GB")" Delta="去重率 92.2%" DeltaPositive="true"
-                    Subtext="@("原始数据 " + totalRaw + " TB · 压缩节省 38%")" Icon="@AppIcons.HardDrive" Class="@KpiCard" />
-        <MetricCard Label="快照总数 (Snapshots)" Value="@totalSnaps.ToString()" Delta="@("跨 " + repos.Count + " 个仓库")"
-                    Subtext="最新快照: 12 分钟前" Icon="@AppIcons.Layers" Class="@KpiCard" />
-        <MetricCard Label="计划健康度 (Backup Plans)" Value="@(plans.Count + " / " + plans.Count)" Delta="全部正常"
-                    Subtext="下次执行: 今天 02:00" Icon="@AppIcons.Activity" Class="@KpiCard" />
-        <MetricCard Label="完整性校验 (Last Check)" Value="通过" Delta="0 错误"
-                    Subtext="2 天前 · --read-data-subset=5%" Icon="@AppIcons.ShieldCheck" Class="@KpiCard" />
+        <MetricCard Label="去重后存储 (Deduplicated)" Value="@o.DedupValue" Delta="@o.DedupDelta" DeltaPositive="true"
+                    Subtext="@o.RawSubtext" Icon="@AppIcons.HardDrive" Class="@KpiCard" />
+        <MetricCard Label="快照总数 (Snapshots)" Value="@o.SnapshotTotal.ToString()" Delta="@o.SnapshotDelta"
+                    Subtext="@o.LatestSnapshot" Icon="@AppIcons.Layers" Class="@KpiCard" />
+        <MetricCard Label="计划健康度 (Backup Plans)" Value="@o.PlanHealthValue" Delta="@o.PlanHealthDelta"
+                    Subtext="@o.NextRun" Icon="@AppIcons.Activity" Class="@KpiCard" />
+        <MetricCard Label="完整性校验 (Last Check)" Value="@o.CheckValue" Delta="@o.CheckDelta"
+                    Subtext="@o.CheckSubtext" Icon="@AppIcons.ShieldCheck" Class="@KpiCard" />
     </div>
 
     <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
@@ -33,14 +30,18 @@
                 </div>
             </div>
             <div class="flex h-36 items-end justify-between gap-2 px-1 pt-4">
-                @foreach (var d in MockData.ChartData)
+                @if (o.Chart.Count == 0)
                 {
-                    <div @key="d.Day" class="flex flex-1 flex-col items-center gap-1.5">
+                    <text class="m-auto text-xs text-muted">暂无备份记录</text>
+                }
+                @foreach (var (d, i) in o.Chart.Select((d, i) => (d, i)))
+                {
+                    <div @key="i" class="flex flex-1 flex-col items-center gap-1.5">
                         <div class="relative flex h-24 w-full max-w-[44px] items-end overflow-hidden rounded-t bg-surface-muted">
-                            <div class="w-full bg-border-strong" style="height: @(d.Raw)%"></div>
-                            <div class="absolute bottom-0 left-0 w-full bg-foreground" style="height: @(d.Dedup)%"></div>
+                            <div class="w-full bg-border-strong" style="height: @(d.RawPct)%"></div>
+                            <div class="absolute bottom-0 left-0 w-full bg-foreground" style="height: @(d.DedupPct)%"></div>
                         </div>
-                        <text class="font-mono text-[10px] text-muted tabular-nums">@d.Day</text>
+                        <text class="font-mono text-[10px] text-muted tabular-nums">@d.Label</text>
                     </div>
                 }
             </div>
