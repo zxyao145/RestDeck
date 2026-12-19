@@ -1,6 +1,6 @@
 # ResticUI 桌面版 (rest-deck)
 
-按 `resticui_restic.html` 设计稿，用 [AwAUI](https://github.com/AwAUI/AwAUI) 0.2.26（Shadcn + Tailwind v4 + Lucide）实现的 Restic 备份管理桌面程序。数据与任务执行沿用设计稿中的示例数据与模拟逻辑，尚未调用真实的 `restic` 命令。
+按 `resticui_restic.html` 设计稿的布局，用 [AwAUI](https://github.com/AwAUI/AwAUI) 0.2.26 + [AwA.Arc](https://github.com/AwAUI/AwA.Arc) 0.1.17（Tailwind v4 + Lucide）实现的 Restic 备份管理桌面程序，视觉采用 Arc 原生风格（Neutral 强调色、Compact 密度）。数据与任务执行沿用设计稿中的示例数据与模拟逻辑，尚未调用真实的 `restic` 命令。
 
 ## 运行
 
@@ -24,7 +24,7 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 | `src/RestDeck/Services/AppStore.cs` | 全部状态（`State<T>`）与行为，含模拟任务引擎 |
 | `src/RestDeck/Services/MockData.cs` | 设计稿示例数据 |
 | `src/RestDeck/Services/ResticCli.cs` | 等效 CLI 命令预览、Cron 描述、路径工具 |
-| `src/RestDeck/Ui.cs` | 复用的 Tailwind 类名常量 |
+| `src/RestDeck/Ui.cs` | 复用的 Tailwind 类名常量（Arc 语义 token） |
 | `src/RestDeck/Fonts/` | Inter、JetBrains Mono 静态 TTF（OFL） |
 
 ## 排除规则
@@ -36,7 +36,10 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 ## AwAUI 注意事项（本项目踩过的）
 
 - **SDK 10 需要新编译器**：AwAUI.Markup 0.2.26 的 `.awaui` 源生成器依赖 Roslyn 5.12，因此项目引用了 `Microsoft.Net.Compilers.Toolset 5.12.0`。`dotnet watch` 热重载不走这个包，可能不可用。
-- **响应式变体会被 shadcn 样式表覆盖**：应用的 Tailwind 表先于 shadcn 表注册，若 shadcn 表里也有同名基础类（如 `flex-col`、`hidden`、`w-full`），`lg:flex-row`、`md:block` 这类同特异性的媒体查询规则会输。窗口最小宽度为 1024px（即 `lg`），因此这些地方直接写桌面布局。
-- **SVG 图标不吃 CSS `fill`**：需要填充的图标（实心播放、浅蓝文件夹）在 `AppIcons` 里把 fill 写进 SVG。
-- **`dark:` 跟随主题切换**：`Styles/app.css` 里的 `@custom-variant dark` 让 `dark:` 匹配 `ShadcnTheme.SetDark` 设置的 `data-aw-theme`，弹窗等 portal 也能同步。
+- **样式表注册顺序**：多张 Tailwind 表里同名同特异性的规则，后注册的赢。项目设了 `AwAUITailwindRegister=false`，在 `RestDeckApp.Initialize` 里先注册 Arc 的表、最后注册应用的表，所以应用里的 `lg:grid-cols-3` 之类不会被 Arc 表里的基础类盖掉；反过来，若应用也用了某个 Arc 组件内部配合响应式变体使用的基础类（如 `DialogFooter` 的 `flex-col-reverse`），那个组件的 `sm:` 变体会输。
+- **Arc 语义 token**：`Styles/app.css` 只导入 Tailwind 的 theme + utilities（preflight 由 Arc 提供），并照搬 Arc 的 `@theme inline` 映射，应用里才能写 `bg-surface`、`text-secondary`、`border-border` 等类。
+- **`dark:` 跟随主题切换**：`ArcTheme.Apply(t => t.Dark(...))` 会在根上设置 `data-aw-theme` / `data-arc-theme`，`@custom-variant dark` 匹配它们，弹窗、抽屉等 portal 也能同步；侧栏的 `ThemeSwitcher` 自己切主题，再经 `OnToggle` 回写 `Store.Dark`。
+- **Arc Table 的行点击**：`OnRowActivated` 只响应回车键，鼠标点击走 `SelectedIndexChanged`（概览页“最近任务”两者都接了）。多选模式下 `SelectedIdsChanged` 只返回当前行集里的选中项，快照浏览器用 `AppStore.SetExplorerDirSelection` 保留其他目录的勾选。
+- **`.awaui` 没有 `<button>` 内建元素**：需要原生按钮（侧栏导航、任务列表）时用 `@using UIButton = AwAUI.UI.Button` 起别名；`@code` 里 `Button` 在 `AwA.Arc` 与 `AwAUI.UI` 间有歧义，写 `AwA.Arc.Button`。不要同时 `@using AwAUI.Controls.Primitives`，它也有 `Dialog`。
+- **SVG 图标不吃 CSS `fill`**：需要填充的图标（实心播放、半透明填充的文件夹）在 `AppIcons` 里把 fill 写进 SVG。
 - **类名需字面量**：Tailwind 在构建期扫描字符串字面量，插值拼出的类名不会生成，因此复用的类放在 `Ui` 常量里。

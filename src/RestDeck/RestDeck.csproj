@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- ResticUI desktop console: AwAUI Shadcn + Tailwind v4 + Lucide -->
+  <!-- ResticUI desktop console: AwAUI + AwA.Arc + Tailwind v4 + Lucide -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -8,6 +8,9 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
     <AwAUIVersion>0.2.26</AwAUIVersion>
+    <ArcVersion>0.1.17</ArcVersion>
+    <!-- Program registers the app sheet after Arc's, so the app's utilities win same-specificity ties. -->
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -20,7 +23,8 @@
   <ItemGroup>
     <PackageReference Include="AwAUI" Version="$(AwAUIVersion)" />
     <PackageReference Include="AwAUI.Markup" Version="$(AwAUIVersion)" />
-    <PackageReference Include="AwAUI.Shadcn" Version="$(AwAUIVersion)" />
+    <PackageReference Include="AwAUI.Arc.Primitives" Version="$(ArcVersion)" />
+    <PackageReference Include="AwAUI.Arc.Tables" Version="$(ArcVersion)" />
     <PackageReference Include="AwAUI.Tailwind" Version="$(AwAUIVersion)" />
     <PackageReference Include="AwAUI.Icons.Lucide" Version="$(AwAUIVersion)" />
     <PackageReference Include="AwAUI.DevTools" Version="$(AwAUIVersion)" />

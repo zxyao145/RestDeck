@@ -1,6 +1,5 @@
-@using AwAUI.Controls.Primitives
+@using AwA.Arc
 @using AwAUI.Icons.Lucide
-@using AwAUI.Shadcn
 @using RestDeck.Components
 @using RestDeck.Dialogs
 @using RestDeck.Models

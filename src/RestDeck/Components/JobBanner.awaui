@@ -1,19 +1,19 @@
 @* Live banner shown while a simulated restic job runs. *@
 @if (Store.ActiveJob.Value is { } job)
 {
-    <div class="shrink-0 border-b border-zinc-800 bg-zinc-900 px-4 py-2 text-zinc-100">
+    <div class="shrink-0 border-b border-border bg-surface px-4 py-2">
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex min-w-0 items-center gap-2.5">
-                <Spinner Class="size-3.5 text-emerald-400" />
-                <text class="truncate font-medium text-white">正在执行 @job.Type: @job.PlanName → @job.RepoId</text>
-                <text class="max-w-md truncate font-mono text-[11px] text-zinc-400">@job.CurrentFile</text>
+                <ProgressRing Indeterminate="true" Size="14" StrokeWidth="2" Tone="ProgressRingTone.Success" />
+                <text class="truncate font-medium">正在执行 @job.Type: @job.PlanName → @job.RepoId</text>
+                <text class="max-w-md truncate font-mono text-[11px] text-muted">@job.CurrentFile</text>
             </div>
             <div class="flex shrink-0 items-center gap-3 tabular-nums">
-                <text class="font-mono text-[11px] text-zinc-300">@job.Stats</text>
-                <Button Class="@Ui.BtnTerminal" @onclick="() => Store.SwitchView(ViewIds.Tasks)">查看日志</Button>
+                <text class="font-mono text-[11px] text-secondary">@job.Stats</text>
+                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.SwitchView(ViewIds.Tasks))">查看日志</Button>
             </div>
         </div>
-        <Progress Value="@job.Progress" Class="mt-1.5 h-1 rounded-full bg-zinc-800" IndicatorClass="bg-emerald-500" />
+        <Progress Value="@job.Progress" Tone="ProgressTone.Success" Size="ControlSize.Small" Class="mt-1.5" />
     </div>
 }
 

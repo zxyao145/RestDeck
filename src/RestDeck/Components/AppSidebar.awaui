@@ -1,76 +1,72 @@
 @* Left sidebar (220px): brand, repository context selector, navigation, daemon status + theme toggle. *@
-<div class="flex h-full w-[220px] shrink-0 flex-col border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-    <div class="flex h-12 shrink-0 items-center gap-2 border-b border-zinc-200 px-3.5 dark:border-zinc-800">
-        <div class="flex size-6 items-center justify-center rounded-md bg-zinc-900 text-white shadow-sm dark:bg-zinc-100 dark:text-zinc-900">
+@using UIButton = AwAUI.UI.Button
+<div class="flex h-full w-[220px] shrink-0 flex-col border-r border-border bg-surface">
+    <div class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3.5">
+        <div class="flex size-6 items-center justify-center rounded-control bg-foreground text-background">
             <Icon Document="@AppIcons.ShieldCheck" Class="size-3.5" />
         </div>
         <text class="text-[14px] font-semibold tracking-tight">ResticUI</text>
-        <text class="rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400">v0.17.3</text>
+        <Badge Class="@Ui.BadgeMono">v0.17.3</Badge>
     </div>
 
-    <div class="border-b border-zinc-200 p-2.5 dark:border-zinc-800">
-        <text class="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">当前仓库上下文</text>
-        <NativeSelect Value="@Store.SelectedRepo.Value" ValueChanged="SelectRepo" WrapperClass="w-full"
-                      Class="h-7 w-full justify-start rounded-md border-zinc-200 bg-zinc-50 py-1 pl-2.5 text-left text-xs font-medium text-zinc-800 shadow-none hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-zinc-700">
-            <NativeSelectOption Value="all">全部仓库 (@Store.Repos.Value.Count)</NativeSelectOption>
-            @foreach (var r in Store.Repos.Value)
-            {
-                <NativeSelectOption @key="r.Id" Value="@r.Id">@r.Name (@r.Type)</NativeSelectOption>
-            }
-        </NativeSelect>
+    <div class="border-b border-border p-2.5">
+        <text class="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted">当前仓库上下文</text>
+        <Select Options="@RepoOptions()" Value="@Store.SelectedRepo.Value" ValueChanged="SelectRepo" Size="ControlSize.Small" Class="w-full" />
     </div>
 
     <div class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
         @foreach (var item in MockData.NavItems)
         {
             bool active = Store.CurrentView.Value == item.Id;
-            <Button @key="item.Id" Variant="ButtonVariant.Ghost" Class="@(active ? NavActive : NavIdle)" @onclick="() => Store.SwitchView(item.Id)">
+            <UIButton @key="item.Id" Class="@(active ? NavActive : NavIdle)" OnClick="@(_ => Store.SwitchView(item.Id))">
                 <div class="flex items-center gap-2">
                     <Icon Document="@AppIcons.ForNav(item.Id)" Class="size-3.5" />
                     <text>@item.Label</text>
                 </div>
-                <text class="@(active ? NavEnActive : NavEnIdle)">@item.En</text>
-            </Button>
+                <text class="text-[10px] text-muted">@item.En</text>
+            </UIButton>
         }
 
-        <text class="mb-1 mt-3 px-2.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">全局设置</text>
+        <text class="mb-1 mt-3 px-2.5 text-[10px] font-medium uppercase tracking-wider text-muted">全局设置</text>
         @{ bool excludesActive = Store.CurrentView.Value == ViewIds.Excludes; }
-        <Button Variant="ButtonVariant.Ghost" Class="@(excludesActive ? NavActive : NavIdle)" @onclick="() => Store.SwitchView(ViewIds.Excludes)">
+        <UIButton Class="@(excludesActive ? NavActive : NavIdle)" OnClick="@(_ => Store.SwitchView(ViewIds.Excludes))">
             <div class="flex items-center gap-2">
                 <Icon Document="@AppIcons.Scissors" Class="size-3.5" />
                 <text>@MockData.ExcludesNav.Label</text>
             </div>
-            <text class="@(excludesActive ? NavEnActive : NavEnIdle)">@(ResticCli.ExcludeRules(Store.GlobalExcludes.Value).Count + " 条")</text>
-        </Button>
+            <text class="text-[10px] text-muted">@(ResticCli.ExcludeRules(Store.GlobalExcludes.Value).Count + " 条")</text>
+        </UIButton>
     </div>
 
-    <div class="flex items-center justify-between border-t border-zinc-200 bg-zinc-50/50 p-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">
+    <div class="flex items-center justify-between border-t border-border p-2.5">
         <div class="flex items-center gap-2">
             <div class="relative flex size-2">
-                <div class="absolute inline-flex size-full animate-ping rounded-full bg-emerald-400 opacity-75"></div>
-                <div class="relative inline-flex size-2 rounded-full bg-emerald-500"></div>
+                <div class="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-75"></div>
+                <div class="relative inline-flex size-2 rounded-full bg-success"></div>
             </div>
             <div class="leading-tight">
-                <text class="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">Daemon Online</text>
-                <text class="font-mono text-[10px] text-zinc-400">PID 4821 · 0.4% CPU</text>
+                <text class="text-[11px] font-medium text-secondary">Daemon Online</text>
+                <text class="font-mono text-[10px] text-muted">PID 4821 · 0.4% CPU</text>
             </div>
         </div>
-        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconXs" title="切换深浅色主题" aria-label="切换深浅色主题"
-                Class="size-7 rounded-md border-zinc-200 bg-white text-zinc-600 shadow-none hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
-                @onclick="() => OnToggleTheme?.Invoke()">
-            <Icon Document="@(Store.Dark.Value ? LucideIcons.Sun : LucideIcons.Moon)" Class="size-3.5" />
-        </Button>
+        <ThemeSwitcher IsIconOnly="true" Size="ControlSize.Small" title="切换深浅色主题" OnToggle="SetDark" />
     </div>
 </div>
 
 @code {
     public AppStore Store { get; set; } = null!;
-    public Action? OnToggleTheme { get; set; }
 
-    const string NavActive = "h-auto w-full justify-between rounded-md bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-zinc-900 hover:text-white dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-100 dark:hover:text-zinc-900";
-    const string NavIdle = "h-auto w-full justify-between rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100";
-    const string NavEnActive = "text-[10px] text-zinc-300 dark:text-zinc-600";
-    const string NavEnIdle = "text-[10px] text-zinc-400 dark:text-zinc-500";
+    const string NavBase = "flex w-full cursor-pointer items-center justify-between rounded-control px-2.5 py-1.5 text-left text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring";
+    const string NavActive = NavBase + " bg-surface-muted text-foreground";
+    const string NavIdle = NavBase + " text-secondary hover:bg-surface-muted hover:text-foreground";
+
+    IReadOnlyList<SelectOption> RepoOptions() =>
+    [
+        new("all", $"全部仓库 ({Store.Repos.Value.Count})"),
+        .. Store.Repos.Value.Select(r => new SelectOption(r.Id, $"{r.Name} ({r.Type})")),
+    ];
 
     void SelectRepo(string value) => Store.SelectedRepo.Value = value;
+
+    void SetDark(bool dark) => Store.Dark.Value = dark;
 }

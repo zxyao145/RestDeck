@@ -1,10 +1,37 @@
-@import "tailwindcss";
+/* App utilities on top of AwA.Arc. Arc's own sheet ships the preflight, so only theme + utilities are imported here. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
 
-/* The design toggles a .dark class on <html>; in AwAUI ShadcnTheme.SetDark sets data-aw-theme on the root,
-   which also reaches dialogs and sheets rendered in portals. */
-@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *));
+/* ArcTheme sets data-aw-theme / data-arc-theme on the root, which also reaches dialogs and drawers in portals. */
+@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *, [data-arc-theme=dark] *));
 
+/* Arc semantic tokens (same mapping as Arc's arc.css), so app markup can use bg-surface, text-secondary, etc. */
 @theme inline {
+  --color-background: var(--arc-background);
+  --color-surface: var(--arc-surface);
+  --color-surface-raised: var(--arc-surface-raised);
+  --color-surface-muted: var(--arc-surface-muted);
+  --color-foreground: var(--arc-foreground);
+  --color-secondary: var(--arc-text-secondary);
+  --color-muted: var(--arc-text-muted);
+  --color-border: var(--arc-border);
+  --color-border-subtle: var(--arc-border-subtle);
+  --color-border-strong: var(--arc-border-strong);
+  --color-accent: var(--arc-accent);
+  --color-accent-subtle: var(--arc-accent-subtle);
+  --color-accent-foreground: var(--arc-accent-foreground);
+  --color-success: var(--arc-success);
+  --color-warning: var(--arc-warning);
+  --color-danger: var(--arc-danger);
+  --color-success-subtle: var(--arc-success-subtle);
+  --color-warning-subtle: var(--arc-warning-subtle);
+  --color-danger-subtle: var(--arc-danger-subtle);
+  --radius-control: var(--arc-radius-control);
+  --radius-panel: var(--arc-radius-panel);
+  --radius-pill: var(--arc-radius-pill);
+  --shadow-resting: var(--arc-shadow-resting);
+
   --font-sans: "Inter", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }

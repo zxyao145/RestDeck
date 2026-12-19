@@ -6,146 +6,110 @@
     string totalDedup = Ui.Fixed(repos.Sum(r => r.DedupSizeGB), 1);
     string totalRaw = Ui.Fixed(repos.Sum(r => r.RawSizeGB) / 1000, 2);
     int totalSnaps = repos.Sum(r => r.SnapshotsCount);
+    var recent = tasks.Take(6).ToList();
 }
 <div class="mx-auto flex max-w-[1400px] flex-col gap-4">
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div class="@Ui.Card p-3.5">
-            <div class="flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                <text>去重后存储 (Deduplicated)</text>
-                <Icon Document="@AppIcons.HardDrive" Class="size-3.5" />
-            </div>
-            <div class="mt-1.5 flex items-baseline gap-2">
-                <text class="text-xl font-semibold tracking-tight tabular-nums">@totalDedup GB</text>
-                <text class="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">去重率 92.2%</text>
-            </div>
-            <text class="mt-1 text-[11px] text-zinc-500 tabular-nums">原始数据 @totalRaw TB · 压缩节省 38%</text>
-        </div>
-
-        <div class="@Ui.Card p-3.5">
-            <div class="flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                <text>快照总数 (Snapshots)</text>
-                <Icon Document="@AppIcons.Layers" Class="size-3.5" />
-            </div>
-            <div class="mt-1.5 flex items-baseline gap-2">
-                <text class="text-xl font-semibold tracking-tight tabular-nums">@totalSnaps</text>
-                <text class="text-[11px] text-zinc-500">跨 @repos.Count 个仓库</text>
-            </div>
-            <text class="mt-1 text-[11px] text-zinc-500">最新快照: <span class="font-mono text-zinc-700 dark:text-zinc-300">12 分钟前</span></text>
-        </div>
-
-        <div class="@Ui.Card p-3.5">
-            <div class="flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                <text>计划健康度 (Backup Plans)</text>
-                <Icon Document="@AppIcons.Activity" Class="size-3.5" />
-            </div>
-            <div class="mt-1.5 flex items-baseline gap-2">
-                <text class="text-xl font-semibold tracking-tight tabular-nums">@plans.Count / @plans.Count</text>
-                <text class="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">全部正常</text>
-            </div>
-            <text class="mt-1 text-[11px] text-zinc-500 tabular-nums">下次执行: <span class="font-mono text-zinc-700 dark:text-zinc-300">今天 02:00</span></text>
-        </div>
-
-        <div class="@Ui.Card p-3.5">
-            <div class="flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-                <text>完整性校验 (Last Check)</text>
-                <Icon Document="@AppIcons.ShieldCheck" Class="size-3.5" />
-            </div>
-            <div class="mt-1.5 flex items-baseline gap-2">
-                <text class="text-xl font-semibold tracking-tight text-emerald-600 dark:text-emerald-400">通过</text>
-                <text class="text-[11px] text-zinc-500">0 错误</text>
-            </div>
-            <text class="mt-1 truncate font-mono text-[11px] text-zinc-500">2 天前 · --read-data-subset=5%</text>
-        </div>
+        <MetricCard Label="去重后存储 (Deduplicated)" Value="@(totalDedup + " GB")" Delta="去重率 92.2%" DeltaPositive="true"
+                    Subtext="@("原始数据 " + totalRaw + " TB · 压缩节省 38%")" Icon="@AppIcons.HardDrive" Class="@KpiCard" />
+        <MetricCard Label="快照总数 (Snapshots)" Value="@totalSnaps.ToString()" Delta="@("跨 " + repos.Count + " 个仓库")"
+                    Subtext="最新快照: 12 分钟前" Icon="@AppIcons.Layers" Class="@KpiCard" />
+        <MetricCard Label="计划健康度 (Backup Plans)" Value="@(plans.Count + " / " + plans.Count)" Delta="全部正常"
+                    Subtext="下次执行: 今天 02:00" Icon="@AppIcons.Activity" Class="@KpiCard" />
+        <MetricCard Label="完整性校验 (Last Check)" Value="通过" Delta="0 错误"
+                    Subtext="2 天前 · --read-data-subset=5%" Icon="@AppIcons.ShieldCheck" Class="@KpiCard" />
     </div>
 
     <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
-        <div class="@Ui.Card p-3.5 lg:col-span-2">
+        <Card Class="p-4 lg:col-span-2">
             <div class="mb-3 flex items-center justify-between">
                 <div>
-                    <text class="text-xs font-semibold">存储增长与去重效率 (近 7 次运行)</text>
-                    <text class="text-[11px] text-zinc-500">原始扫描数据量 vs. 实际去重写入仓库体积</text>
+                    <text class="text-[13px] font-semibold">存储增长与去重效率 (近 7 次运行)</text>
+                    <text class="text-xs text-muted">原始扫描数据量 vs. 实际去重写入仓库体积</text>
                 </div>
-                <div class="flex items-center gap-3 text-[11px]">
-                    <div class="flex items-center gap-1.5"><div class="size-2.5 rounded-xs bg-zinc-200 dark:bg-zinc-700"></div><text>原始数据</text></div>
-                    <div class="flex items-center gap-1.5"><div class="size-2.5 rounded-xs bg-zinc-900 dark:bg-emerald-500"></div><text>去重存储</text></div>
+                <div class="flex items-center gap-3 text-xs text-secondary">
+                    <div class="flex items-center gap-1.5"><div class="size-2.5 rounded-xs bg-border-strong"></div><text>原始数据</text></div>
+                    <div class="flex items-center gap-1.5"><div class="size-2.5 rounded-xs bg-foreground"></div><text>去重存储</text></div>
                 </div>
             </div>
             <div class="flex h-36 items-end justify-between gap-2 px-1 pt-4">
                 @foreach (var d in MockData.ChartData)
                 {
                     <div @key="d.Day" class="flex flex-1 flex-col items-center gap-1.5">
-                        <div class="relative flex h-24 w-full max-w-[44px] items-end overflow-hidden rounded-t bg-zinc-100 dark:bg-zinc-800/80">
-                            <div class="w-full bg-zinc-200 dark:bg-zinc-700" style="height: @(d.Raw)%"></div>
-                            <div class="absolute bottom-0 left-0 w-full bg-zinc-900 dark:bg-emerald-500" style="height: @(d.Dedup)%"></div>
+                        <div class="relative flex h-24 w-full max-w-[44px] items-end overflow-hidden rounded-t bg-surface-muted">
+                            <div class="w-full bg-border-strong" style="height: @(d.Raw)%"></div>
+                            <div class="absolute bottom-0 left-0 w-full bg-foreground" style="height: @(d.Dedup)%"></div>
                         </div>
-                        <text class="font-mono text-[10px] text-zinc-500 tabular-nums">@d.Day</text>
+                        <text class="font-mono text-[10px] text-muted tabular-nums">@d.Day</text>
                     </div>
                 }
             </div>
-        </div>
+        </Card>
 
-        <div class="@Ui.Card flex flex-col justify-between p-3.5">
+        <Card Class="justify-between p-4">
             <div>
-                <text class="mb-2.5 text-xs font-semibold">仓库存储分布</text>
+                <text class="mb-3 text-[13px] font-semibold">仓库存储分布</text>
                 <div class="flex flex-col gap-3">
                     @foreach (var r in repos)
                     {
                         <div @key="r.Id">
-                            <div class="mb-1 flex items-center justify-between text-[11px]">
-                                <text class="font-mono font-medium text-zinc-800 dark:text-zinc-200">@r.Name</text>
-                                <text class="text-zinc-500 tabular-nums">@Ui.Num(r.DedupSizeGB) GB <span class="text-emerald-600 dark:text-emerald-400">(@Ui.Num(r.DedupRatio)%)</span></text>
+                            <div class="mb-1 flex items-center justify-between text-xs">
+                                <text class="font-mono font-medium">@r.Name</text>
+                                <text class="text-muted tabular-nums">@Ui.Num(r.DedupSizeGB) GB <span class="text-success">(@Ui.Num(r.DedupRatio)%)</span></text>
                             </div>
-                            <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-                                <div class="h-full rounded-full bg-zinc-900 dark:bg-zinc-200" style="width: @Ui.Num(Math.Min(100, r.DedupSizeGB))%"></div>
-                            </div>
+                            <Progress Value="@Math.Min(100, r.DedupSizeGB)" Size="ControlSize.Small" />
                         </div>
                     }
                 </div>
             </div>
-            <Button Variant="ButtonVariant.Outline" Class="mt-3 h-7 w-full rounded-md border-zinc-200 bg-transparent text-[11px] font-medium text-zinc-600 shadow-none hover:bg-zinc-50 dark:border-zinc-700 dark:bg-transparent dark:text-zinc-300 dark:hover:bg-zinc-800"
-                    @onclick="() => Store.SwitchView(ViewIds.Repos)">管理仓库与维护任务 →</Button>
-        </div>
+            <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="mt-3 w-full"
+                    OnClick="@(_ => Store.SwitchView(ViewIds.Repos))">管理仓库与维护任务 →</Button>
+        </Card>
     </div>
 
-    <div class="@Ui.Card overflow-hidden">
-        <div class="flex items-center justify-between border-b border-zinc-200 px-3.5 py-2.5 dark:border-zinc-800">
-            <text class="text-xs font-semibold">最近任务执行记录 (Recent Operations)</text>
-            <Button Variant="ButtonVariant.Link" Class="h-auto p-0 text-[11px] font-normal text-zinc-500 no-underline hover:text-zinc-900 hover:no-underline dark:hover:text-zinc-100"
-                    @onclick="() => Store.SwitchView(ViewIds.Tasks)">查看全部日志 →</Button>
+    <div class="flex flex-col gap-2">
+        <div class="flex items-center justify-between">
+            <text class="text-[13px] font-semibold">最近任务执行记录 (Recent Operations)</text>
+            <Button Variant="ButtonVariant.Text" Size="ControlSize.Small" OnClick="@(_ => Store.SwitchView(ViewIds.Tasks))">查看全部日志 →</Button>
         </div>
-        <Table Class="text-xs tabular-nums">
-            <TableHeader>
-                <TableRow Class="@Ui.TableHeadRow">
-                    <TableHead Class="@Ui.Th pl-3.5">状态</TableHead>
-                    <TableHead Class="@Ui.Th">操作类型</TableHead>
-                    <TableHead Class="@Ui.Th">计划 / 目标</TableHead>
-                    <TableHead Class="@Ui.Th">仓库</TableHead>
-                    <TableHead Class="@Ui.Th">执行时间</TableHead>
-                    <TableHead Class="@Ui.Th text-right">耗时</TableHead>
-                    <TableHead Class="@Ui.Th pr-3.5 text-right">数据变化</TableHead>
-                </TableRow>
-            </TableHeader>
-            <TableBody>
-                @foreach (var t in tasks.Take(6))
-                {
-                    <TableRow @key="t.Id" Class="@Ui.Tr cursor-pointer" @onclick="() => Store.OpenTaskLogs(t.Id)">
-                        <TableCell Class="py-2 pl-3.5 pr-2"><StatusBadge Status="@t.Status" /></TableCell>
-                        <TableCell Class="px-2 py-2 font-mono text-[11px] font-medium">@t.Type</TableCell>
-                        <TableCell Class="px-2 py-2 font-medium text-zinc-800 dark:text-zinc-200">@t.Plan</TableCell>
-                        <TableCell Class="px-2 py-2 font-mono text-[11px] text-zinc-500">@t.Repo</TableCell>
-                        <TableCell Class="px-2 py-2 font-mono text-[11px] text-zinc-500">@t.Time</TableCell>
-                        <TableCell Class="px-2 py-2 text-right font-mono text-[11px] text-zinc-600 dark:text-zinc-400">@t.Duration</TableCell>
-                        <TableCell Class="@(t.DataAdded.StartsWith('-') ? DeltaNeg : DeltaPos)">@t.DataAdded</TableCell>
-                    </TableRow>
-                }
-            </TableBody>
-        </Table>
+        <Table Columns="@Columns" Rows="@Rows(recent)" Density="TableDensity.Compact" Caption="最近任务执行记录"
+               EmptyText="暂无任务" SelectedIndex="@NoSelection"
+               SelectedIndexChanged="@(i => Store.OpenTaskLogs(recent[i].Id))"
+               OnRowActivated="@((_, i) => Store.OpenTaskLogs(recent[i].Id))" />
     </div>
 </div>
 
 @code {
     public AppStore Store { get; set; } = null!;
 
-    const string DeltaPos = "py-2 pl-2 pr-3.5 text-right font-mono text-[11px] text-zinc-700 dark:text-zinc-300";
-    const string DeltaNeg = "py-2 pl-2 pr-3.5 text-right font-mono text-[11px] text-amber-600 dark:text-amber-400";
+    const string KpiCard = "gap-2 p-4";
+    const int NoSelection = -1;
+
+    static readonly TableColumn[] Columns =
+    [
+        new("状态", "status", Sortable: false, Width: "96px"),
+        new("操作类型", "type", Sortable: false, Width: "128px"),
+        new("计划 / 目标", "plan", Sortable: false),
+        new("仓库", "repo", Sortable: false),
+        new("执行时间", "time", Sortable: false, Width: "170px"),
+        new("耗时", "duration", AlignRight: true, Sortable: false, Width: "80px"),
+        new("数据变化", "delta", AlignRight: true, Sortable: false, Width: "110px"),
+    ];
+
+    static TableRow[] Rows(List<TaskRecord> tasks) => tasks.Select(t => new TableRow(
+        t.Id,
+        new Dictionary<string, string>
+        {
+            ["type"] = t.Type,
+            ["plan"] = t.Plan,
+            ["repo"] = t.Repo,
+            ["time"] = t.Time,
+            ["duration"] = t.Duration,
+            ["delta"] = t.DataAdded,
+        },
+        new Dictionary<string, Node>
+        {
+            ["status"] = new StatusBadge { Status = t.Status },
+            ["delta"] = new Text(t.DataAdded) { Class = t.DataAdded.StartsWith('-') ? "font-mono text-xs text-warning" : "font-mono text-xs" },
+        })).ToArray();
 }

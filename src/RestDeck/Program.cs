@@ -1,10 +1,10 @@
 using System;
 using System.IO;
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Desktop;
 using AwAUI.DevTools;
 using AwAUI.Platform;
-using AwAUI.Shadcn;
 using AwAUI.Text;
 using AwAUI.UI;
 using RestDeck.Services;
@@ -32,7 +32,7 @@ public static class Program
 
     /// <summary>
     /// Bundled Inter + JetBrains Mono (static TTFs, as the design specifies). Generic families are remapped
-    /// because shadcn's preflight sets the root font-family; CJK still falls back to PingFang SC.
+    /// because Arc's preflight sets the root font-family; CJK still falls back to PingFang SC.
     /// </summary>
     public static void RegisterFonts(FontCollection fonts)
     {
@@ -51,7 +51,13 @@ public sealed class RestDeckApp : Application
     /// <summary>Optional pre-built store (used by headless previews); otherwise created on the UI thread.</summary>
     public AppStore? Store { get; init; }
 
-    public override void Initialize() => ShadcnTheme.Register();
+    public override void Initialize()
+    {
+        // Arc sheets first; the app sheet last so its utilities win same-specificity ties.
+        ArcControls.Register();
+        ArcTablesControls.Register();
+        TailwindStyles.Register();
+    }
 
     public override void OnFrameworkInitializationCompleted()
     {

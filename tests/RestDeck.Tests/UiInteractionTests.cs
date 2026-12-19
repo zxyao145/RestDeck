@@ -80,7 +80,7 @@ public sealed class UiInteractionTests : IDisposable
     [Fact]
     public void Clicking_a_recent_operation_row_opens_its_logs()
     {
-        Click(600, 576);  // third row: check / Integrity Check (TableRow @onclick)
+        Click(600, 639);  // third row: check / Integrity Check (Arc Table row click)
         Assert.Equal(ViewIds.Tasks, _store.CurrentView.Value);
         Assert.Equal("task-103", _store.SelectedTaskId.Value);
     }
@@ -112,16 +112,20 @@ public sealed class UiInteractionTests : IDisposable
     }
 
     [Fact]
-    public void Explorer_navigates_into_folder_and_back_via_parent_row()
+    public void Explorer_selects_navigates_into_folder_and_back_up()
     {
         _store.CurrentView.Value = ViewIds.Snapshots;
         _store.OpenExplorer("a8f3d91c");
         Frames(30);
 
-        Click(670, 152);  // first row: "var/" folder button
-        Assert.Equal("/var", _store.Explorer.Value!.CurrentPath);
+        Click(643, 184);  // first row checkbox ("var/")
+        Assert.Equal(["/var"], _store.Explorer.Value!.Selected);
 
-        Click(1150, 152); // ".." row, outside any button (TableRow @onclick)
+        Click(700, 184);  // first row: "var/" folder button; must not toggle the row's selection
+        Assert.Equal("/var", _store.Explorer.Value!.CurrentPath);
+        Assert.Equal(["/var"], _store.Explorer.Value!.Selected);
+
+        Click(633, 100);  // toolbar "上级目录" button
         Assert.Equal("/", _store.Explorer.Value!.CurrentPath);
     }
 }

@@ -1,17 +1,11 @@
-@* Task status pill: green "成功" or pulsing amber "运行中". *@
+@* Task status pill: green "成功" or amber "运行中". *@
 @if (Status == JobStatus.Running)
 {
-    <Badge Variant="BadgeVariant.Outline" Class="@Ui.StatusRunning">
-        <div class="size-1.5 animate-pulse rounded-full bg-amber-500"></div>
-        <text>运行中</text>
-    </Badge>
+    <Badge Variant="BadgeVariant.Warning" ShowDot="true" Class="@Ui.BadgeSm">运行中</Badge>
 }
 else
 {
-    <Badge Variant="BadgeVariant.Outline" Class="@Ui.StatusOk">
-        <div class="size-1.5 rounded-full bg-emerald-500"></div>
-        <text>成功</text>
-    </Badge>
+    <Badge Variant="BadgeVariant.Success" ShowDot="true" Class="@Ui.BadgeSm">成功</Badge>
 }
 
 @code {

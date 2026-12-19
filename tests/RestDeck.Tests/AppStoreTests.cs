@@ -1,4 +1,3 @@
-using AwAUI.Shadcn;
 using RestDeck.Models;
 using RestDeck.Services;
 
@@ -31,7 +30,7 @@ public class AppStoreTests
         return (store, clock);
     }
 
-    static IEnumerable<string?> ToastTitles(AppStore s) => s.Toasts.Toasts.Select(t => t.Options.Title);
+    static IEnumerable<string?> ToastTitles(AppStore s) => s.Toasts.Peek().Select(t => t.Title);
 
     [Fact]
     public void Filters_by_selected_repo_and_search_query()
@@ -174,13 +173,29 @@ public class AppStoreTests
         var (s, _) = Create();
         s.OpenExplorer("a8f3d91c");
         s.NavigateExplorer("/etc");
-        s.ToggleExplorerSelectAll(true);
+        s.SetExplorerDirSelection(["/etc/nginx", "/etc/postgresql"]);
         Assert.Equal(["/etc/nginx", "/etc/postgresql"], s.Explorer.Value!.Selected);
 
         s.ToggleExplorerItem("/etc/nginx", false);
         s.OpenRestoreFromExplorer();
         Assert.Equal("/etc/postgresql", s.Restore.Value!.Include);
         Assert.Equal("prod-s3-r2", s.Restore.Value.Repo);
+    }
+
+    [Fact]
+    public void Explorer_dir_selection_keeps_picks_from_other_dirs()
+    {
+        var (s, _) = Create();
+        s.OpenExplorer("a8f3d91c");
+        s.NavigateExplorer("/etc");
+        s.SetExplorerDirSelection(["/etc/nginx"]);
+
+        s.NavigateExplorer("/var");
+        s.SetExplorerDirSelection(["/var/backups"]);
+        Assert.Equal(["/etc/nginx", "/var/backups"], s.Explorer.Value!.Selected);
+
+        s.SetExplorerDirSelection([]);   // table "clear selection" only clears the current directory
+        Assert.Equal(["/etc/nginx"], s.Explorer.Value!.Selected);
     }
 
     [Fact]

@@ -1,98 +1,64 @@
 @* Plan create/edit dialog with a live "equivalent restic CLI" preview. *@
 <Dialog Open="@(Store.PlanEditor.Value is not null)" OnOpenChange="OnOpenChange">
-    <DialogContent Class="flex max-h-[90vh] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+    <DialogContent Class="max-h-[90vh] max-w-[min(640px,calc(100%-2rem))]">
         @if (Store.PlanEditor.Value is { } d)
         {
-            <div class="@Ui.DialogHeader">
-                <DialogTitle Class="text-sm font-semibold">@(d.Id is null ? "新建备份计划" : "编辑备份计划: " + d.Name)</DialogTitle>
-            </div>
+            <DialogHeader>
+                <DialogTitle Class="text-base">@(d.Id is null ? "新建备份计划" : "编辑备份计划: " + d.Name)</DialogTitle>
+            </DialogHeader>
 
-            <div class="flex min-h-0 flex-col gap-3.5 overflow-y-auto p-4 text-xs">
+            <div class="-mx-1 flex min-h-0 flex-col gap-3.5 overflow-y-auto px-1">
                 <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <Label For="plan-name" Class="@Ui.FieldLabel">计划名称 (Plan Name)</Label>
-                        <Input Id="plan-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: docker-volumes" Class="@Ui.Input" />
-                    </div>
-                    <div>
-                        <Label Class="@Ui.FieldLabel">目标仓库 (Target Repo)</Label>
-                        <NativeSelect Value="@d.Repo" ValueChanged="SetRepo" WrapperClass="w-full" Class="@Ui.Select">
-                            @foreach (var r in Store.Repos.Value)
-                            {
-                                <NativeSelectOption @key="r.Id" Value="@r.Id">@r.Name (@r.Label)</NativeSelectOption>
-                            }
-                        </NativeSelect>
-                    </div>
+                    <Field Label="计划名称 (Plan Name)" For="plan-name" Size="ControlSize.Small">
+                        <Input Id="plan-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: docker-volumes" Size="ControlSize.Small" />
+                    </Field>
+                    <Field Label="目标仓库 (Target Repo)" Size="ControlSize.Small">
+                        <Select Options="@RepoOptions()" Value="@d.Repo" ValueChanged="SetRepo" Size="ControlSize.Small" Class="w-full" />
+                    </Field>
                 </div>
 
-                <div>
-                    <Label For="plan-paths" Class="@Ui.FieldLabel">源路径 (Source Paths, 每行一个)</Label>
+                <Field Label="源路径 (Source Paths, 每行一个)" For="plan-paths" Size="ControlSize.Small">
                     <Textarea Id="plan-paths" Value="@d.Paths" ValueChanged="SetPaths" Rows="2" Placeholder="@PathsPlaceholder" Class="@MonoTextarea" />
-                </div>
+                </Field>
 
-                <div>
-                    <div class="mb-1 flex items-center justify-between gap-2">
-                        <Label For="plan-excludes" Class="@Ui.FieldLabel mb-0">排除规则 (Excludes, 每行一条)</Label>
-                        <text class="text-[11px] text-zinc-400 tabular-nums">@ExcludeHint(d)</text>
-                    </div>
-                    <Textarea Id="plan-excludes" Value="@d.Excludes" ValueChanged="SetExcludes" Rows="4" Placeholder="@ExcludesPlaceholder" Class="@MonoTextarea max-h-40" />
-                </div>
+                <Field Label="排除规则 (Excludes, 每行一条)" For="plan-excludes" Description="@ExcludeHint(d)" Size="ControlSize.Small">
+                    <Textarea Id="plan-excludes" Value="@d.Excludes" ValueChanged="SetExcludes" Rows="4" Placeholder="@ExcludesPlaceholder" Class="@MonoTextarea" />
+                </Field>
 
                 <div class="grid grid-cols-2 gap-3">
-                    <div>
-                        <Label For="plan-tags" Class="@Ui.FieldLabel">标签 (Tags, 逗号分隔)</Label>
-                        <Input Id="plan-tags" Value="@d.Tags" ValueChanged="SetTags" Placeholder="prod, docker, auto" Class="@Ui.Input" />
-                    </div>
-                    <div>
-                        <div class="mb-1 flex items-center justify-between gap-2">
-                            <Label For="plan-cron" Class="@Ui.FieldLabel mb-0">Cron 调度表达式</Label>
-                            <div class="flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
-                                <Icon Document="@AppIcons.Clock" Class="size-3" />
-                                <text>@ResticCli.DescribeCron(d.Cron)</text>
-                            </div>
-                        </div>
-                        <Input Id="plan-cron" Value="@d.Cron" ValueChanged="SetCron" Placeholder="0 2 * * *" Class="@Ui.Input" />
-                    </div>
+                    <Field Label="标签 (Tags, 逗号分隔)" For="plan-tags" Size="ControlSize.Small">
+                        <Input Id="plan-tags" Value="@d.Tags" ValueChanged="SetTags" Placeholder="prod, docker, auto" Size="ControlSize.Small" />
+                    </Field>
+                    <Field Label="Cron 调度表达式" For="plan-cron" Description="@ResticCli.DescribeCron(d.Cron)" Size="ControlSize.Small">
+                        <Input Id="plan-cron" Value="@d.Cron" ValueChanged="SetCron" Placeholder="0 2 * * *" Size="ControlSize.Small" Class="font-mono" />
+                    </Field>
                 </div>
 
-                <div>
-                    <Label Class="@Ui.FieldLabel mb-1.5">快照保留策略 (Retention Policy / Forget)</Label>
+                <div class="flex flex-col gap-1.5">
+                    <text class="text-xs font-medium">快照保留策略 (Retention Policy / Forget)</text>
                     <div class="grid grid-cols-4 gap-2">
-                        <div>
-                            <text class="mb-0.5 font-mono text-[10px] text-zinc-500">--keep-last</text>
-                            <Input InputType="number" Value="@d.KeepLast.ToString()" ValueChanged="SetKeepLast" Class="@Ui.InputNumber" />
-                        </div>
-                        <div>
-                            <text class="mb-0.5 font-mono text-[10px] text-zinc-500">--keep-daily</text>
-                            <Input InputType="number" Value="@d.KeepDaily.ToString()" ValueChanged="SetKeepDaily" Class="@Ui.InputNumber" />
-                        </div>
-                        <div>
-                            <text class="mb-0.5 font-mono text-[10px] text-zinc-500">--keep-weekly</text>
-                            <Input InputType="number" Value="@d.KeepWeekly.ToString()" ValueChanged="SetKeepWeekly" Class="@Ui.InputNumber" />
-                        </div>
-                        <div>
-                            <text class="mb-0.5 font-mono text-[10px] text-zinc-500">--keep-monthly</text>
-                            <Input InputType="number" Value="@d.KeepMonthly.ToString()" ValueChanged="SetKeepMonthly" Class="@Ui.InputNumber" />
-                        </div>
+                        <Field Label="--keep-last" Size="ControlSize.Small">
+                            <NumberField Value="@d.KeepLast" ValueChanged="SetKeepLast" Min="0" Size="ControlSize.Small" />
+                        </Field>
+                        <Field Label="--keep-daily" Size="ControlSize.Small">
+                            <NumberField Value="@d.KeepDaily" ValueChanged="SetKeepDaily" Min="0" Size="ControlSize.Small" />
+                        </Field>
+                        <Field Label="--keep-weekly" Size="ControlSize.Small">
+                            <NumberField Value="@d.KeepWeekly" ValueChanged="SetKeepWeekly" Min="0" Size="ControlSize.Small" />
+                        </Field>
+                        <Field Label="--keep-monthly" Size="ControlSize.Small">
+                            <NumberField Value="@d.KeepMonthly" ValueChanged="SetKeepMonthly" Min="0" Size="ControlSize.Small" />
+                        </Field>
                     </div>
                 </div>
 
-                <div class="@Ui.CliBox">
-                    <div class="mb-1.5 flex items-center justify-between">
-                        <text class="@Ui.CliCaption">等效 Restic CLI 命令预览</text>
-                        <Button Variant="ButtonVariant.Ghost" Class="h-auto gap-1 p-0 text-[11px] font-normal text-zinc-400 hover:bg-transparent hover:text-white dark:hover:bg-transparent"
-                                @onclick="() => Store.CopyText(Store.PlanPreview(d))">
-                            <Icon Document="@LucideIcons.Copy" Class="size-3" />
-                            <text>复制</text>
-                        </Button>
-                    </div>
-                    <text class="@Ui.CliText">@Store.PlanPreview(d)</text>
-                </div>
+                <CodeBlock Code="@Store.PlanPreview(d)" FileName="等效 Restic CLI 命令预览" ShowLineNumbers="false" OnCopy="Store.CopyText" Class="shrink-0" />
             </div>
 
-            <div class="@Ui.DialogFooter">
-                <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutline" @onclick="Close">取消</Button>
-                <Button Class="@Ui.BtnPrimary" @onclick="() => Store.SavePlan()">保存计划</Button>
-            </div>
+            <DialogFooter>
+                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Close())">取消</Button>
+                <Button Size="ControlSize.Small" OnClick="@(_ => Store.SavePlan())">保存计划</Button>
+            </DialogFooter>
         }
     </DialogContent>
 </Dialog>
@@ -102,7 +68,9 @@
 
     const string PathsPlaceholder = "/var/lib/docker/volumes\n/etc/nginx";
     const string ExcludesPlaceholder = "# 可直接粘贴整份规则, # 开头为注释\nnode_modules\n*.log\n!important.log";
-    const string MonoTextarea = "min-h-0 rounded-md border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs shadow-none md:text-xs dark:border-zinc-700 dark:bg-zinc-950";
+    const string MonoTextarea = "font-mono text-xs";
+
+    IReadOnlyList<SelectOption> RepoOptions() => Store.Repos.Value.Select(r => new SelectOption(r.Id, $"{r.Name} ({r.Label})")).ToArray();
 
     string ExcludeHint(PlanDraft d)
     {
@@ -120,7 +88,7 @@
 
     void Close() => Store.PlanEditor.Value = null;
 
-    static int ToInt(string? v) => int.TryParse(v, out int n) && n >= 0 ? n : 0;
+    static int ToInt(double v) => v >= 0 ? (int)v : 0;
 
     void SetName(string v) => Store.EditPlan(x => x with { Name = v ?? string.Empty });
     void SetRepo(string v) => Store.EditPlan(x => x with { Repo = v ?? string.Empty });
@@ -128,8 +96,8 @@
     void SetExcludes(string v) => Store.EditPlan(x => x with { Excludes = v ?? string.Empty });
     void SetTags(string v) => Store.EditPlan(x => x with { Tags = v ?? string.Empty });
     void SetCron(string v) => Store.EditPlan(x => x with { Cron = v ?? string.Empty });
-    void SetKeepLast(string v) => Store.EditPlan(x => x with { KeepLast = ToInt(v) });
-    void SetKeepDaily(string v) => Store.EditPlan(x => x with { KeepDaily = ToInt(v) });
-    void SetKeepWeekly(string v) => Store.EditPlan(x => x with { KeepWeekly = ToInt(v) });
-    void SetKeepMonthly(string v) => Store.EditPlan(x => x with { KeepMonthly = ToInt(v) });
+    void SetKeepLast(double v) => Store.EditPlan(x => x with { KeepLast = ToInt(v) });
+    void SetKeepDaily(double v) => Store.EditPlan(x => x with { KeepDaily = ToInt(v) });
+    void SetKeepWeekly(double v) => Store.EditPlan(x => x with { KeepWeekly = ToInt(v) });
+    void SetKeepMonthly(double v) => Store.EditPlan(x => x with { KeepMonthly = ToInt(v) });
 }

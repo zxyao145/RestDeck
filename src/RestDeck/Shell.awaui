@@ -1,6 +1,6 @@
-@* App shell: 220px sidebar + 48px header + live job banner + scrollable view, plus dialogs/sheet/toasts. *@
-<div class="flex h-full w-full overflow-hidden bg-[#fafafa] font-sans text-[13px] text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-    <AppSidebar Store="@Store" OnToggleTheme="ToggleTheme" />
+@* App shell: 220px sidebar + 48px header + live job banner + scrollable view, plus dialogs/drawer/toasts. *@
+<div class="flex h-full w-full overflow-hidden bg-background font-sans text-[13px] text-foreground">
+    <AppSidebar Store="@Store" />
 
     <div class="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         <AppHeader Store="@Store" />
@@ -36,7 +36,7 @@
 <ExplorerSheet Store="@Store" />
 <RestoreDialog Store="@Store" />
 <RepoDialog Store="@Store" />
-<Toaster Store="@Store.Toasts" Position="ToasterPosition.BottomRight" />
+<ToastStack Store="@Store.Toasts" Position="ToastPosition.BottomRight" />
 
 @code {
     public AppStore Store { get; set; } = null!;
@@ -49,13 +49,8 @@
         {
             if (root.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(text);
         };
-        ShadcnTheme.SetBaseColor(root, ShadcnBaseColor.Zinc);
-        ShadcnTheme.SetDark(root, Store.Dark.Peek());
-    }
-
-    void ToggleTheme()
-    {
-        Store.Dark.Value = !Store.Dark.Peek();
-        if (Root is { } root) ShadcnTheme.SetDark(root, Store.Dark.Peek());
+        // Neutral accent + compact density (28px small controls) keep the console monochrome and dense.
+        ArcTheme.Attach(root);
+        ArcTheme.Apply(t => t.Dark(Store.Dark.Peek()).Compact().Accent(ArcAccentPreset.Neutral));
     }
 }

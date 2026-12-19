@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using AwAUI.Shadcn;
+using AwA.Arc;
 using AwAUI.UI;
 using RestDeck.Models;
 
@@ -141,12 +141,12 @@ public sealed class AppStore
         Toasts.Show(new ToastOptions
         {
             Title = message,
-            Duration = 2600,
-            Variant = tone switch
+            DurationMs = 2600,
+            Tone = tone switch
             {
-                ToastTone.Emerald => ToastVariant.Success,
-                ToastTone.Amber => ToastVariant.Warning,
-                _ => ToastVariant.Default,
+                ToastTone.Emerald => AwA.Arc.ToastTone.Success,
+                ToastTone.Amber => AwA.Arc.ToastTone.Warning,
+                _ => AwA.Arc.ToastTone.Default,
             },
         });
 
@@ -377,12 +377,12 @@ public sealed class AppStore
         Explorer.Value = e with { Selected = selected };
     }
 
-    public void ToggleExplorerSelectAll(bool isChecked)
+    /// <summary>Replaces the selection inside the current directory; picks made in other directories are kept.</summary>
+    public void SetExplorerDirSelection(IReadOnlyList<string> selectedHere)
     {
         if (Explorer.Peek() is not { } e) return;
         var here = ListDir(e.CurrentPath).Select(i => ResticCli.ChildPath(e.CurrentPath, i.Name)).ToArray();
-        var selected = e.Selected.Except(here).ToList();
-        if (isChecked) selected.AddRange(here);
+        var selected = e.Selected.Except(here).Concat(selectedHere).ToList();
         Explorer.Value = e with { Selected = selected };
     }
 
