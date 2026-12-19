@@ -1,0 +1,165 @@
+using System.Net;
+using System.Runtime.Versioning;
+using RestDeck.Models;
+using RestDeck.Services;
+
+namespace RestDeck.Tests;
+
+[SupportedOSPlatform("macos")]
+[SupportedOSPlatform("linux")]
+public class ConfigStoreTests : IDisposable
+{
+    readonly string _dir = Path.Combine(Path.GetTempPath(), "restdeck-cfg-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+    }
+
+    static TaskRecord Task(string id, string logs = "") =>
+        new(id, "backup", "p", "r", JobStatus.Warning, "t", "1s", "0 B", "cmd", new TaskStats(1, 2, 3, 4, "1 B", "2 B"), logs, "plan-1");
+
+    [Fact]
+    public void Missing_file_gives_empty_config_with_machine_host()
+    {
+        var (cfg, warning) = new FileConfigStore(_dir).LoadConfig();
+        Assert.Equal(AppConfig.Empty(Dns.GetHostName()).Host, cfg.Host);
+        Assert.Empty(cfg.Repos);
+        Assert.Empty(cfg.Plans);
+        Assert.Empty(cfg.GlobalExcludes);
+        Assert.Null(cfg.ResticPath);
+        Assert.Null(warning);
+    }
+
+    [Fact]
+    public void Round_trip_and_permissions()
+    {
+        var store = new FileConfigStore(_dir);
+        var config = new AppConfig("h", "/usr/bin/restic",
+            [new RepoConfig("r", "S3", "s3:x/y", "pw", "AK", "SK", "/k")],
+            [new PlanConfig("p1", "n", "r", ["/a"], ["*.tmp"], "0 2 * * *", new Retention(1, 2, 3, 4), ["t"])],
+            ["node_modules"]);
+        store.SaveConfig(config);
+        store.SaveConfig(config); // overwrite path must keep permissions too
+
+        var loaded = new FileConfigStore(_dir).LoadConfig().Config;
+        Assert.Equal("h", loaded.Host);
+        Assert.Equal("/usr/bin/restic", loaded.ResticPath);
+        Assert.Equivalent(config.Repos, loaded.Repos);
+        Assert.Equivalent(config.Plans, loaded.Plans);
+        Assert.Equivalent(config.GlobalExcludes, loaded.GlobalExcludes);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(_dir, "config.json")));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_dir));
+    }
+
+    [Fact]
+    public void Overwrite_tightens_loose_existing_permissions()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), "{}");
+        File.SetUnixFileMode(Path.Combine(_dir, "config.json"), (UnixFileMode)0x1A4); // 644
+        File.SetUnixFileMode(_dir, (UnixFileMode)0x1ED); // 755
+        new FileConfigStore(_dir).SaveConfig(AppConfig.Empty("h"));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Combine(_dir, "config.json")));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(_dir));
+    }
+
+    [Fact]
+    public void Atomic_write_leaves_no_tmp()
+    {
+        var store = new FileConfigStore(_dir);
+        store.SaveConfig(AppConfig.Empty("h"));
+        store.SaveTasks([Task("a")]);
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+    }
+
+    [Fact]
+    public void Broken_json_is_moved_aside()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"), "{ not json");
+        var (cfg, warning) = new FileConfigStore(_dir).LoadConfig();
+        Assert.Empty(cfg.Repos);
+        Assert.Contains("config.json.broken-", warning);
+        Assert.False(File.Exists(Path.Combine(_dir, "config.json")));
+        Assert.Single(Directory.GetFiles(_dir, "config.json.broken-*"));
+    }
+
+    [Fact]
+    public void Tolerates_missing_fields()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"),
+            """{"host":"h","repos":[{"id":"r","type":"Local","uri":"/x","password":"p"}],"plans":[{"id":"p1","name":"n","repo":"r","paths":["/a"],"cron":"0 2 * * *","retention":{"last":1,"daily":0,"weekly":0,"monthly":0}}]}""");
+        var (cfg, warning) = new FileConfigStore(_dir).LoadConfig();
+        Assert.Null(warning);
+        Assert.Empty(cfg.Plans[0].Excludes);
+        Assert.Empty(cfg.Plans[0].Tags);
+        Assert.Empty(cfg.GlobalExcludes);
+        Assert.Equal("", cfg.Repos[0].AccessKeyId);
+    }
+
+    [Fact]
+    public void Tasks_round_trip_with_status_as_string()
+    {
+        var store = new FileConfigStore(_dir);
+        store.SaveTasks([Task("a", "x")]);
+        Assert.Contains("\"Warning\"", File.ReadAllText(Path.Combine(_dir, "tasks.json")));
+        Assert.Equivalent(new[] { Task("a", "x") }, store.LoadTasks());
+    }
+
+    [Fact]
+    public void Tasks_are_capped()
+    {
+        var store = new FileConfigStore(_dir);
+        var tasks = Enumerable.Range(0, 250)
+            .Select(i => Task("t" + i, i == 0 ? string.Join('\n', Enumerable.Range(0, 3000).Select(n => "line" + n)) : ""))
+            .ToList();
+        store.SaveTasks(tasks);
+        var loaded = store.LoadTasks();
+        Assert.Equal(FileConfigStore.MaxTasks, loaded.Count);
+        Assert.Equal("t0", loaded[0].Id);
+        var lines = loaded[0].Logs.Split('\n');
+        Assert.Equal(FileConfigStore.MaxLogLines, lines.Length);
+        Assert.Equal("line2999", lines[^1]);
+        Assert.Equal("line1000", lines[0]);
+    }
+
+    [Fact]
+    public void Exclude_file_written_under_dir()
+    {
+        var store = new FileConfigStore(_dir);
+        string path = store.WriteExcludeFile("app config", ["a", "b"]);
+        Assert.Equal(Path.Combine(_dir, "excludes", "app-config.exclude"), path);
+        Assert.Equal("a\nb\n", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Exclude_slug_never_escapes_excludes_dir()
+    {
+        Assert.Equal(Path.Combine(_dir, "excludes", "a-b.exclude"), new FileConfigStore(_dir).ExcludeFilePath("a/b"));
+        Assert.Equal("/mem/excludes/a-b-c.exclude", new MemoryConfigStore().ExcludeFilePath("a/b\\c"));
+    }
+
+    [Fact]
+    public void Instance_lock_is_exclusive()
+    {
+        var store = new FileConfigStore(_dir);
+        var first = store.TryAcquireInstanceLock();
+        Assert.NotNull(first);
+        Assert.Null(store.TryAcquireInstanceLock());
+        first!.Dispose();
+        var again = store.TryAcquireInstanceLock();
+        Assert.NotNull(again);
+        again!.Dispose();
+    }
+
+    [Fact]
+    public void Memory_store_defaults()
+    {
+        var m = new MemoryConfigStore();
+        Assert.Equal("test-host", m.LoadConfig().Config.Host);
+        Assert.Equal("/mem/excludes/x-y.exclude", m.WriteExcludeFile("x y", ["r"]) );
+        Assert.Equal("r\n", m.ExcludeFiles["/mem/excludes/x-y.exclude"]);
+    }
+}
