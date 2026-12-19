@@ -38,13 +38,16 @@ public sealed partial class AppStore
     }
 
     /// <summary>Runs <c>restic &lt;type&gt;</c> (split on spaces) on the repo as a manual job; false when busy or restic is missing.</summary>
-    public bool RunJob(string type, string planName, string repoId)
+    public bool RunJob(string type, string planName, string repoId) => RunRestic(type, planName, repoId, type.Split(' '));
+
+    /// <summary>Runs <c>restic &lt;args&gt;</c> on the repo as a manual job recorded as <paramref name="type"/>.</summary>
+    internal bool RunRestic(string type, string planName, string repoId, params string[] args)
     {
         var repo = _config.Repos.FirstOrDefault(r => r.Id == repoId);
         return EnqueueJob(new JobSpec(type, planName, repoId, null, async run =>
         {
-            var args = ResticCli.RepoArgs(repo ?? throw new InvalidOperationException(RepoMissing(repoId)), ResticCli.Home);
-            var result = await run.Restic(ResticCli.Call(args, type.Split(' ')), json: false);
+            var repoArgs = ResticCli.RepoArgs(repo ?? throw new InvalidOperationException(RepoMissing(repoId)), ResticCli.Home);
+            var result = await run.Restic(ResticCli.Call(repoArgs, args), json: false);
             return StatusForExit(result.ExitCode);
         }), scheduled: false);
     }

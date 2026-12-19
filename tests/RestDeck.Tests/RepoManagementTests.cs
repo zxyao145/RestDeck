@@ -294,4 +294,79 @@ public class RepoManagementTests
         Assert.Equal(["prune"], jobs[1]);
         Assert.Equal(["unlock"], jobs[2]);
     }
+
+    [Fact]
+    public async Task Check_is_recorded_as_check_and_updates_last_check()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = c => Sub(c) switch
+        {
+            var x when x.StartsWith("cat config") => new FakeReply(Stdout: Version2),
+            var x when x.StartsWith("snapshots") => new FakeReply(Stdout: "[]"),
+            var x when x.StartsWith("stats") => new FakeReply(Stdout: ResticJsonTests.StatsJson),
+            _ => new FakeReply(),
+        };
+        Assert.Equal("从未校验", s.Repos.Value[0].LastCheck);
+
+        Assert.True(s.CheckRepo("r1"));
+        await s.WhenIdle();
+
+        var task = s.Tasks.Value[0];
+        Assert.Equal(("check", "Repository Check"), (task.Type, task.Plan));
+        Assert.Equal(["check", "--read-data-subset=5%"], runner.Calls.Last(c => !c.Call.Args.Contains("--no-lock")).Call.Args.Skip(2));
+        Assert.NotEqual("从未校验", s.LastCheckText("r1"));
+        Assert.NotEqual("从未校验", s.Repos.Value[0].LastCheck); // the job's closing refresh picked it up
+    }
+
+    [Fact]
+    public async Task Create_is_saved_after_init_even_when_the_dialog_was_closed()
+    {
+        var (s, runner, config) = Create();
+        runner.Hold = true; // init is a job call
+        Fill(s, RepoEditorMode.Create);
+
+        var save = s.SaveRepo();
+        s.RepoEditor.Value = null;
+        runner.Release();
+        await save;
+
+        Assert.Equal("usb", config.Config.Repos[^1].Id);
+        Assert.Contains("仓库 usb 已初始化并添加", Toasts(s));
+        Assert.Null(s.RepoEditor.Value);
+    }
+
+    [Fact]
+    public async Task Test_connection_validates_before_calling_restic()
+    {
+        var (s, runner, _) = Create();
+        Fill(s, RepoEditorMode.Connect, pw: "");
+        await s.TestRepoConnection();
+        Assert.Equal(("请填写仓库密码", false), (s.RepoEditor.Value!.Message, s.RepoEditor.Value.Busy));
+        s.EditRepo(d => d with { Uri = " ", Password = "x" });
+        await s.TestRepoConnection();
+        Assert.Equal("请填写仓库地址", s.RepoEditor.Value!.Message);
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task Editing_a_connection_field_clears_the_test_result()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(0, Version2);
+        foreach (Func<RepoDraft, RepoDraft> edit in new Func<RepoDraft, RepoDraft>[]
+        {
+            d => d with { Uri = "/other" }, d => d with { Password = "other" }, d => d with { AccessKeyId = "ak" },
+            d => d with { SecretAccessKey = "sk" }, d => d with { SshKeyPath = "/k" },
+        })
+        {
+            Fill(s, RepoEditorMode.Connect);
+            await s.TestRepoConnection();
+            Assert.Equal(RepoTestState.Ok, s.RepoEditor.Value!.Test);
+            s.EditRepo(edit);
+            Assert.Equal((RepoTestState.None, (string?)null), (s.RepoEditor.Value!.Test, s.RepoEditor.Value.Message));
+        }
+        await s.TestRepoConnection();
+        s.EditRepo(d => d with { Name = "renamed" });
+        Assert.Equal(RepoTestState.Ok, s.RepoEditor.Value!.Test);
+    }
 }

@@ -188,9 +188,14 @@ public sealed partial class AppStore
         RepoEditor.Value = new RepoDraft(RepoEditorMode.Edit, r.Id, r.Type, r.Uri, r.AccessKeyId, r.SecretAccessKey, r.SshKeyPath, r.Password, RepoTestState.None);
     }
 
+    /// <summary>Applies the change; editing a connection field drops the last test result, which no longer describes the form.</summary>
     public void EditRepo(Func<RepoDraft, RepoDraft> change)
     {
-        if (RepoEditor.Peek() is { } d) RepoEditor.Value = change(d);
+        if (RepoEditor.Peek() is not { } d) return;
+        var n = change(d);
+        if (n.Uri != d.Uri || n.Password != d.Password || n.AccessKeyId != d.AccessKeyId || n.SecretAccessKey != d.SecretAccessKey || n.SshKeyPath != d.SshKeyPath)
+            n = n with { Test = RepoTestState.None, Message = null };
+        RepoEditor.Value = n;
     }
 
     public void SetRepoMode(RepoEditorMode mode) =>
@@ -235,6 +240,11 @@ public sealed partial class AppStore
     {
         if (RepoEditor.Peek() is not { Busy: false } d) return;
         if (!_runner.IsAvailable) { Toast(ResticMissingMessage, ToastTone.Amber); return; }
+        if (Validate(d, checkName: false) is { } invalid)
+        {
+            EditRepo(x => x with { Test = RepoTestState.None, Message = invalid });
+            return;
+        }
         int session = _repoEditorSession;
         EditRepo(x => x with { Busy = true, Test = RepoTestState.Testing, Message = null });
         (RepoTestState State, string Message) outcome;
@@ -243,11 +253,11 @@ public sealed partial class AppStore
         EditRepoIfOpen(session, x => x with { Busy = false, Test = outcome.State, Message = outcome.Message });
     }
 
-    string? Validate(RepoDraft d)
+    string? Validate(RepoDraft d, bool checkName = true)
     {
         string name = d.Name.Trim();
-        if (name.Length == 0) return "请填写仓库名称";
-        if (d.Mode != RepoEditorMode.Edit && _config.Repos.Any(r => r.Id == name)) return "仓库名称已存在";
+        if (checkName && name.Length == 0) return "请填写仓库名称";
+        if (checkName && d.Mode != RepoEditorMode.Edit && _config.Repos.Any(r => r.Id == name)) return "仓库名称已存在";
         if (d.Uri.Trim().Length == 0) return "请填写仓库地址";
         if (d.Password.Length == 0) return "请填写仓库密码";
         return null;
@@ -292,12 +302,13 @@ public sealed partial class AppStore
     void FinishSave(int session, RepoEditorMode mode, RepoConfig repo, bool saved, RepoTestState state, string? message)
     {
         bool open = session == _repoEditorSession && RepoEditor.Peek() is not null;
-        if (!saved)
+        // restic init already wrote a repo to storage: keep it in the config even if the dialog was closed meanwhile.
+        // Connect and Edit changed nothing in storage, so closing the dialog cancels them.
+        if (!saved || (!open && mode != RepoEditorMode.Create))
         {
             if (open) EditRepo(x => x with { Busy = false, Test = state, Message = message });
             return;
         }
-        if (!open) return; // the user cancelled while restic ran: nothing is saved
 
         try
         {
@@ -311,10 +322,11 @@ public sealed partial class AppStore
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            EditRepo(x => x with { Busy = false, Test = RepoTestState.Failed, Message = $"配置保存失败：{e.Message}" });
+            if (open) EditRepo(x => x with { Busy = false, Test = RepoTestState.Failed, Message = $"配置保存失败：{e.Message}" });
+            else Toast($"仓库 {repo.Id} 已初始化，但配置保存失败：{e.Message}", ToastTone.Amber);
             return;
         }
-        RepoEditor.Value = null;
+        if (open) RepoEditor.Value = null;
         Toast(mode switch
         {
             RepoEditorMode.Create => $"仓库 {repo.Id} 已初始化并添加",
@@ -353,7 +365,7 @@ public sealed partial class AppStore
         return null;
     }
 
-    public bool CheckRepo(string repoId) => RunJob("check --read-data-subset=5%", "Repository Check", repoId);
+    public bool CheckRepo(string repoId) => RunRestic("check", "Repository Check", repoId, "check", "--read-data-subset=5%");
     public bool PruneRepo(string repoId) => RunJob("prune", "Repository Prune", repoId);
     public bool UnlockRepo(string repoId) => RunJob("unlock", "Repository Unlock", repoId);
 }
