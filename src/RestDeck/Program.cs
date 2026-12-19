@@ -36,7 +36,7 @@ public static class Program
             .RunApplication(instanceLock is null ? new AlreadyRunningApp() : new RestDeckApp { ConfigStore = config }, args);
     }
 
-    /// <summary>The <c>RESTDECK_CONFIG_DIR</c> value when it is set and not empty, else <c>~/.config/resticui</c>.</summary>
+    /// <summary>The <c>RESTDECK_CONFIG_DIR</c> value when it is set and not empty, else <c>~/.config/restdeck</c>.</summary>
     internal static string ConfigDir(string? env) => env is { Length: > 0 } dir ? dir : FileConfigStore.DefaultDir();
 
     /// <summary>
@@ -86,7 +86,7 @@ public sealed class RestDeckApp : Application
                 if (OperatingSystem.IsMacOS()) NativeExitHook.Register(store.Shutdown); // before Start launches any restic
                 desktop.MainWindow = new Window(new WindowOptions
                 {
-                    Title = "ResticUI — Restic 备份管理控制台",
+                    Title = "RestDeck — Restic 备份管理控制台",
                     Size = new Size(1360, 860),
                     MinWidth = 1024,
                     MinHeight = 640,

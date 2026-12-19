@@ -1,11 +1,11 @@
-# ResticUI 桌面版 (rest-deck)
+# RestDeck 桌面版
 
 按 `resticui_restic.html` 设计稿的布局，用 [AwAUI](https://github.com/AwAUI/AwAUI) 0.2.26 + [AwA.Arc](https://github.com/AwAUI/AwA.Arc) 0.1.17（Tailwind v4 + Lucide）实现的 Restic 备份管理桌面程序，视觉采用 Arc 原生风格（Neutral 强调色、Compact 密度）。界面上的每个操作都调用本机的 `restic`；仓库、计划、全局排除规则和任务历史保存在本地配置目录（见「配置与数据」）。
 
 ## 运行
 
 ```sh
-dotnet run --project src/RestDeck              # 启动桌面程序（使用 ~/.config/resticui）
+dotnet run --project src/RestDeck              # 启动桌面程序（使用 ~/.config/restdeck）
 RESTDECK_CONFIG_DIR=/tmp/restdeck-try dotnet run --project src/RestDeck
                                                 # 用另一个配置目录试用，不碰正式配置
 dotnet run --project src/RestDeck -- --devtools # 同时打开 F12 DevTools
@@ -18,7 +18,7 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 
 ## 配置与数据
 
-- **配置目录**：默认 `~/.config/resticui/`；设置环境变量 `RESTDECK_CONFIG_DIR` 可以换一个目录（空值视为未设置）。目录权限 `700`，文件权限 `600`，每次修改后立即原子写入。
+- **配置目录**：默认 `~/.config/restdeck/`；设置环境变量 `RESTDECK_CONFIG_DIR` 可以换一个目录（空值视为未设置）。目录权限 `700`，文件权限 `600`，每次修改后立即原子写入。
   - `config.json`：仓库、计划、全局排除规则、可选的 restic 路径（`resticPath`），以及首次启动时记录的主机名（备份一律带 `--host <该值>`）。无法解析时改名为 `config.json.broken-<时间>`，以空配置启动并提示。
   - `tasks.json`：任务历史，最多 200 条，每条日志保留末尾 2000 行。
   - `excludes/`：规则较多或含 `!` 时生成的排除规则文件。
@@ -66,7 +66,7 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 
 - 全局规则（左侧菜单「全局设置 → 全局排除规则」页面，改完点保存才生效）和计划规则都是每行一条，`#` 开头为注释，支持 `!` 取反。
 - 最终规则 = 全局规则 + 计划规则（全局在前，重复项保留最后一次出现），见 `ResticCli.MergeExcludes`。restic 以最后一条匹配的规则为准，所以计划里可以用 `!pattern` 放行全局排除的内容。
-- 合并后不超过 5 条且没有 `!` 时，预览里直接写 `--exclude`；否则写入 `~/.config/resticui/excludes/<计划名>.exclude` 并使用 `--exclude-file`。
+- 合并后不超过 5 条且没有 `!` 时，预览里直接写 `--exclude`；否则写入 `~/.config/restdeck/excludes/<计划名>.exclude` 并使用 `--exclude-file`。
 - restic 不展开排除规则里的 `~`，所以 RestDeck 会把规则开头的 `~/`（包括 `!~/`）换成主目录的绝对路径，预览和实际执行一致。规则中间的 `~` 原样保留。
 
 ## AwAUI 注意事项（本项目踩过的）

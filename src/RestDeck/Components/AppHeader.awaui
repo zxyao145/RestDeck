@@ -16,7 +16,7 @@
 @code {
     public AppStore Store { get; set; } = null!;
 
-    BreadcrumbItem[] Crumbs() => [new("ResticUI"), new(Store.HeaderTitle, IsCurrent: true)];
+    BreadcrumbItem[] Crumbs() => [new("RestDeck"), new(Store.HeaderTitle, IsCurrent: true)];
 
     void Search(string value) => Store.SearchQuery.Value = value ?? string.Empty;
 }

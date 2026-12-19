@@ -53,7 +53,7 @@ public sealed class FileConfigStore(string dir) : IConfigStore
     string TasksPath => Path.Combine(dir, "tasks.json");
 
     public static string DefaultDir() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "resticui");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "restdeck");
 
     public (AppConfig Config, string? Warning) LoadConfig()
     {

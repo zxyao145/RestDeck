@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- ResticUI desktop console: AwAUI + AwA.Arc + Tailwind v4 + Lucide -->
+  <!-- RestDeck desktop console: AwAUI + AwA.Arc + Tailwind v4 + Lucide -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>

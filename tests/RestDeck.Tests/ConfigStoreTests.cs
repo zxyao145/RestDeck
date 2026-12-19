@@ -233,6 +233,13 @@ public class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void Default_config_dir_is_named_after_restdeck()
+    {
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Assert.Equal(Path.Combine(home, ".config", "restdeck"), FileConfigStore.DefaultDir());
+    }
+
+    [Fact]
     public void Memory_store_defaults()
     {
         var m = new MemoryConfigStore();
