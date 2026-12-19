@@ -86,9 +86,9 @@ public sealed partial class AppStore
         DirListing listing;
         try
         {
-            var result = await _runner.RunAsync(call, repo).ConfigureAwait(false);
-            listing = result.ExitCode == ResticExit.Ok
-                ? new DirListing(false, ResticJson.ParseLs(result.Stdout, path), null)
+            var result = await RunRead(call, repo, ReadTimeout).ConfigureAwait(false);
+            listing = result is null ? new DirListing(false, [], ReadTimeoutMessage)
+                : result.ExitCode == ResticExit.Ok ? new DirListing(false, ResticJson.ParseLs(result.Stdout, path), null)
                 : new DirListing(false, [], ExitError(result));
         }
         catch (Exception)

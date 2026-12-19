@@ -209,6 +209,37 @@ public class RepoRefreshTests
     }
 
     [Fact]
+    public async Task Unreachable_repo_times_out_on_cat_config()
+    {
+        // restic retries an unreachable S3 backend for minutes; the card must say so instead of loading forever.
+        var (s, runner) = Create();
+        runner.HoldRefresh = true;
+        s.ConnectTimeout = TimeSpan.FromMilliseconds(50);
+
+        await s.RefreshRepoAsync("r1").WaitAsync(TimeSpan.FromSeconds(10));
+
+        var r = Repo(s, "r1");
+        Assert.Equal(("无法连接仓库（60 秒超时）", false), (r.Error, r.Loading));
+        Assert.Equal("cat config --no-lock", Sub(Assert.Single(runner.CancelledCalls)));
+        Assert.DoesNotContain(runner.Calls, c => Sub(c.Call).StartsWith("snapshots"));
+    }
+
+    [Fact]
+    public async Task Slow_refresh_read_after_cat_config_times_out()
+    {
+        var (s, runner) = Create();
+        runner.HoldRefresh = true;
+        runner.Release(); // cat config answers; the snapshots call then hangs
+        s.ReadTimeout = TimeSpan.FromMilliseconds(50);
+
+        await s.RefreshRepoAsync("r1").WaitAsync(TimeSpan.FromSeconds(10));
+
+        var r = Repo(s, "r1");
+        Assert.Equal(("restic 响应超时", false), (r.Error, r.Loading));
+        Assert.StartsWith("snapshots", Sub(Assert.Single(runner.CancelledCalls)));
+    }
+
+    [Fact]
     public async Task Refresh_finishing_after_the_repo_was_removed_changes_nothing()
     {
         var (s, runner) = Create();

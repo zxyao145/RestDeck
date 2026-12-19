@@ -82,6 +82,21 @@ public class SnapshotTests
     }
 
     [Fact]
+    public async Task Explorer_ls_that_hangs_times_out()
+    {
+        var (s, runner) = Create();
+        runner.HoldRefresh = true;
+        s.ReadTimeout = TimeSpan.FromMilliseconds(50);
+
+        s.OpenExplorer("7cd18ce9");
+        await WaitLoaded(s, "/");
+
+        var root = s.ExplorerListing("/");
+        Assert.Equal((false, "restic 响应超时"), (root.Loading, root.Error));
+        Assert.True(IsLs(Assert.Single(runner.CancelledCalls)));
+    }
+
+    [Fact]
     public void Explorer_unparseable_output_is_an_error_not_an_exception()
     {
         var (s, runner) = Create();

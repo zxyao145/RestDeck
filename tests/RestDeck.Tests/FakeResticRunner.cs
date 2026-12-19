@@ -12,6 +12,9 @@ public sealed class FakeResticRunner : IResticRunner
 
     public bool IsAvailable { get; set; } = true;
     public List<(ResticCall Call, RepoConfig Repo)> Calls { get; } = [];
+
+    /// <summary>Held calls that ended because their token was cancelled (a stop or a timeout).</summary>
+    public List<ResticCall> CancelledCalls { get; } = [];
     public Func<ResticCall, FakeReply> Respond { get; set; } = _ => new FakeReply();
 
     /// <summary>
@@ -54,7 +57,11 @@ public sealed class FakeResticRunner : IResticRunner
         if (call.Args.Contains("--no-lock") ? HoldRefresh : Hold)
         {
             try { await _gate.WaitAsync(cancel); }
-            catch (OperationCanceledException) { return new ResticResult(ResticExit.Interrupted, "", ""); }
+            catch (OperationCanceledException)
+            {
+                lock (CancelledCalls) CancelledCalls.Add(call);
+                return new ResticResult(ResticExit.Interrupted, "", "");
+            }
         }
 
         var reply = Respond(call);

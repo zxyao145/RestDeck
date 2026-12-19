@@ -62,6 +62,21 @@ public class RepoManagementTests
     }
 
     [Fact]
+    public async Task Test_connection_to_an_unreachable_repo_times_out()
+    {
+        var (s, runner, _) = Create();
+        runner.HoldRefresh = true;
+        s.ConnectTimeout = TimeSpan.FromMilliseconds(50);
+        Fill(s, RepoEditorMode.Connect);
+
+        await s.TestRepoConnection().WaitAsync(TimeSpan.FromSeconds(10));
+
+        var d = s.RepoEditor.Value!;
+        Assert.Equal((RepoTestState.Failed, "无法连接仓库（60 秒超时）", false), (d.Test, d.Message, d.Busy));
+        Assert.Equal("cat config --json --no-lock", Sub(Assert.Single(runner.CancelledCalls)));
+    }
+
+    [Fact]
     public async Task Test_connection_ok_and_failed()
     {
         var (s, runner, _) = Create();

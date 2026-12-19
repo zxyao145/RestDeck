@@ -28,6 +28,35 @@ internal sealed record RepoLoad(string? Error, IReadOnlyList<Snapshot> Snapshots
 public sealed partial class AppStore
 {
     const string UnparseableMessage = "无法解析 restic 输出";
+    const string ConnectTimeoutMessage = "无法连接仓库（60 秒超时）";
+    const string ReadTimeoutMessage = "restic 响应超时";
+
+    /// <summary>
+    /// Bound on <c>cat config</c>, the first call made against a repo: restic retries an unreachable backend (an offline
+    /// R2/B2 endpoint) for many minutes. Settable so tests can shrink it.
+    /// </summary>
+    internal TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Bound on the other read-only calls: a refresh's snapshots, stats and list locks, and the explorer's ls. Jobs have
+    /// no timeout: a backup, restore, check or prune may run for hours, and the user can stop it.
+    /// </summary>
+    internal TimeSpan ReadTimeout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Runs a read-only call that is cancelled (SIGINT, through the runner) after <paramref name="timeout"/>; null when it timed out.</summary>
+    async Task<ResticResult?> RunRead(ResticCall call, RepoConfig repo, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        try
+        {
+            var result = await _runner.RunAsync(call, repo, null, cts.Token).ConfigureAwait(false);
+            return result.ExitCode != ResticExit.Ok && cts.IsCancellationRequested ? null : result;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
 
     // Refreshes of one repo can overlap (a job ends while Start's refresh runs): only the newest one may write its result.
     readonly Lock _refreshLock = new();
@@ -62,28 +91,29 @@ public sealed partial class AppStore
         if (!_runner.IsAvailable) return Failed(ResticMissingMessage);
 
         var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
-        async Task<(ResticResult Result, string? Error)> Run(params string[] args)
+        async Task<(string Stdout, string? Error)> Run(TimeSpan timeout, string timedOut, params string[] args)
         {
-            var result = await _runner.RunAsync(ResticCli.Call(repoArgs, [.. args, "--no-lock"]), repo).ConfigureAwait(false);
-            return (result, result.ExitCode == ResticExit.Ok ? null : ExitError(result));
+            if (await RunRead(ResticCli.Call(repoArgs, [.. args, "--no-lock"]), repo, timeout).ConfigureAwait(false) is not { } result)
+                return ("", timedOut);
+            return (result.Stdout, result.ExitCode == ResticExit.Ok ? null : ExitError(result));
         }
 
-        var config = await Run("cat", "config");
+        var config = await Run(ConnectTimeout, ConnectTimeoutMessage, "cat", "config");
         if (config.Error is not null) return Failed(config.Error);
-        var snapshots = await Run("snapshots", "--json");
+        var snapshots = await Run(ReadTimeout, ReadTimeoutMessage, "snapshots", "--json");
         if (snapshots.Error is not null) return Failed(snapshots.Error);
-        var stats = await Run("stats", "--json", "--mode", "raw-data");
+        var stats = await Run(ReadTimeout, ReadTimeoutMessage, "stats", "--json", "--mode", "raw-data");
         if (stats.Error is not null) return Failed(stats.Error);
-        var locks = await Run("list", "locks");
+        var locks = await Run(ReadTimeout, ReadTimeoutMessage, "list", "locks");
         if (locks.Error is not null) return Failed(locks.Error);
 
         try
         {
             return new RepoLoad(null,
-                ResticJson.ParseSnapshots(snapshots.Result.Stdout, repo.Id),
-                ResticJson.ParseStats(stats.Result.Stdout),
-                ResticJson.ParseConfigVersion(config.Result.Stdout),
-                locks.Result.Stdout.Trim().Length > 0);
+                ResticJson.ParseSnapshots(snapshots.Stdout, repo.Id),
+                ResticJson.ParseStats(stats.Stdout),
+                ResticJson.ParseConfigVersion(config.Stdout),
+                locks.Stdout.Trim().Length > 0);
         }
         catch (Exception) // the parsers throw FormatException, InvalidOperationException and JsonException on bad output
         {
@@ -234,7 +264,9 @@ public sealed partial class AppStore
     async Task<(RepoTestState State, string Message)> Probe(RepoDraft d)
     {
         var repo = ToConfig(d);
-        var result = await _runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "cat", "config", "--json", "--no-lock"), repo).ConfigureAwait(false);
+        var call = ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "cat", "config", "--json", "--no-lock");
+        if (await RunRead(call, repo, ConnectTimeout).ConfigureAwait(false) is not { } result)
+            return (RepoTestState.Failed, ConnectTimeoutMessage);
         switch (result.ExitCode)
         {
             case ResticExit.Ok:
