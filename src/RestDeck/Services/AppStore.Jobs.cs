@@ -385,6 +385,8 @@ internal sealed class JobRun
                 break;
             case ResticRestoreSummary r:
                 LastRestoreSummary = r;
+                _pendingStatus = null; // older than the summary: the post-run flush must not overwrite its size
+                SetSize(r.BytesRestored, r.TotalBytes);
                 break;
             case var other when Describe(other) is { } text:
                 Log(text);
@@ -404,7 +406,11 @@ internal sealed class JobRun
             + (s.SecondsRemaining is { } left ? $" · ETA {Fmt.Eta(left)}" : string.Empty);
         string file = s.CurrentFile ?? string.Empty;
         _store.Ui(() => _store.UpdateActiveJob(TaskId, j => j with { Progress = pct, CurrentFile = file, Stats = stats }));
+        SetSize(s.BytesDone, s.TotalBytes);
     }
+
+    void SetSize(long done, long total) =>
+        _store.Ui(() => _store.UpdateTask(TaskId, t => t with { Stats = t.Stats with { BytesDone = done, TotalBytes = total } }));
 
     /// <summary>restic 0.20 writes --json error and exit_error messages to stderr; log them as text.</summary>
     static string Readable(string stderr) =>

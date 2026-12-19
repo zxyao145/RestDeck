@@ -1,3 +1,4 @@
+using RestDeck.Models;
 using RestDeck.Services;
 
 namespace RestDeck.Tests;
@@ -37,6 +38,15 @@ public class FmtTests
         var t = new DateTimeOffset(2026, 12, 18, 23, 8, 46, TimeSpan.FromHours(-8));
         Assert.Equal(t.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), Fmt.LocalTime(t));
         Assert.Equal(Fmt.LocalTime(t), Fmt.LocalTime(Fmt.ParseLocalTime(Fmt.LocalTime(t))));
+    }
+
+    [Fact]
+    public void Task_size_prefers_the_backup_summary_over_live_progress()
+    {
+        Assert.Equal("18.40 GiB · +124.6 MiB",
+            Fmt.TaskSize(new TaskStats(4, 12, 1842, 86, "124.6 MiB", "18.40 GiB", 19_756_849_562, 0, BytesDone: 5, TotalBytes: 10)));
+        Assert.Equal("7.36 GiB / 18.41 GiB", Fmt.TaskSize(new TaskStats(0, 0, 0, 0, "-", "-", BytesDone: 7_907_000_000, TotalBytes: 19_768_000_000)));
+        Assert.Null(Fmt.TaskSize(new TaskStats(0, 0, 0, 0, "-", "-")));
     }
 
     [Fact]

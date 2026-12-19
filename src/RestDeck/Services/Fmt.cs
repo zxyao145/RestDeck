@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using RestDeck.Models;
 
 namespace RestDeck.Services;
 
@@ -19,6 +20,12 @@ public static class Fmt
         var fmt = i < 2 ? "0.0" : "0.00";
         return $"{sign}{v.ToString(fmt, Inv)} {units[i]}";
     }
+
+    /// <summary>A task's size for the history list: a finished backup's total and what it added, else restic's last progress; null when restic reported neither.</summary>
+    public static string? TaskSize(TaskStats s) =>
+        s.ProcessedBytes > 0 ? $"{Bytes(s.ProcessedBytes)} · +{s.DataAdded}"
+        : s.TotalBytes > 0 ? $"{Bytes(s.BytesDone)} / {Bytes(s.TotalBytes)}"
+        : null;
 
     public static string Duration(TimeSpan d)
     {

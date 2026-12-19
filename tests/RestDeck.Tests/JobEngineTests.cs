@@ -114,6 +114,37 @@ public class JobEngineTests
     }
 
     [Fact]
+    public async Task Stopped_backup_keeps_its_last_live_size()
+    {
+        var (s, runner, config) = Create();
+        runner.Respond = _ => new FakeReply(ExitCode: 130, Lines: [Status10, Status50]); // stopped before any summary
+
+        s.EnqueueJob(Backup(), scheduled: false);
+        await s.WhenIdle();
+
+        var t = s.Tasks.Value[0];
+        Assert.Equal(JobStatus.Cancelled, t.Status);
+        Assert.Equal((5242880L, 10485760L), (t.Stats.BytesDone, t.Stats.TotalBytes));
+        Assert.Equal((5242880L, 10485760L), (config.Tasks[0].Stats.BytesDone, config.Tasks[0].Stats.TotalBytes)); // saved with the history
+    }
+
+    [Fact]
+    public async Task Restore_summary_sets_the_final_size_over_a_held_status()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(Lines: [
+            """{"message_type":"status","percent_done":0.1,"total_bytes":300,"bytes_restored":30}""",
+            """{"message_type":"status","percent_done":0.5,"total_bytes":300,"bytes_restored":150}""", // held by the throttle
+            """{"message_type":"summary","total_files":3,"files_restored":3,"total_bytes":300,"bytes_restored":300}"""]);
+
+        s.EnqueueJob(new JobSpec("restore", "Restore 7cd18ce9", "r1", null, async run =>
+            AppStore.StatusForExit((await run.Restic(BackupCall, json: true)).ExitCode)), scheduled: false);
+        await s.WhenIdle();
+
+        Assert.Equal((300L, 300L), (s.Tasks.Value[0].Stats.BytesDone, s.Tasks.Value[0].Stats.TotalBytes));
+    }
+
+    [Fact]
     public async Task Exit_3_is_warning_with_error_items()
     {
         var (s, runner, _) = Create();

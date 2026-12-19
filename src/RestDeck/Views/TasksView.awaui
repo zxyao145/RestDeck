@@ -23,7 +23,13 @@
                         </div>
                         <text class="font-mono text-[10px] text-muted tabular-nums">@t.Duration</text>
                     </div>
-                    <text class="w-full truncate text-xs font-medium">@t.Plan</text>
+                    <div class="flex w-full items-center justify-between gap-2">
+                        <text class="min-w-0 truncate text-xs font-medium">@t.Plan</text>
+                        @if (Fmt.TaskSize(t.Stats) is { } size)
+                        {
+                            <text class="shrink-0 font-mono text-[10px] text-muted tabular-nums">@size</text>
+                        }
+                    </div>
                     <div class="mt-1 flex w-full items-center justify-between font-mono text-[10px] text-muted tabular-nums">
                         <text>@t.Repo</text>
                         <text>@TimeOfDay(t.Time)</text>

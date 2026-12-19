@@ -59,7 +59,9 @@ public sealed record Snapshot(
 
 public enum JobStatus { Running, Success, Warning, Failed, Cancelled }
 
-public sealed record TaskStats(int FilesNew, int FilesChanged, int FilesUnchanged, int Dirs, string DataAdded, string Processed, long ProcessedBytes = 0, long AddedPackedBytes = 0);
+/// <remarks><see cref="BytesDone"/>/<see cref="TotalBytes"/> are restic's latest progress (bytes_done or bytes_restored, total_bytes), so a running or stopped job has a size too.</remarks>
+public sealed record TaskStats(int FilesNew, int FilesChanged, int FilesUnchanged, int Dirs, string DataAdded, string Processed, long ProcessedBytes = 0, long AddedPackedBytes = 0,
+    long BytesDone = 0, long TotalBytes = 0);
 
 public sealed record TaskRecord(
     string Id,

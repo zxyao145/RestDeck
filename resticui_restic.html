@@ -1,0 +1,1749 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="antialiased">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ResticUI — Restic 备份管理控制台</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Microsoft YaHei', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+          },
+          fontSize: {
+            '2xs': ['0.6875rem', { lineHeight: '1rem' }],
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    /* Custom thin scrollbars for high-density UI */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #d4d4d8;
+      border-radius: 3px;
+    }
+    .dark ::-webkit-scrollbar-thumb {
+      background: #3f3f46;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #a1a1aa;
+    }
+    .dark ::-webkit-scrollbar-thumb:hover {
+      background: #52525b;
+    }
+  </style>
+</head>
+<body class="bg-[#fafafa] dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 text-[13px] selection:bg-zinc-900 selection:text-white dark:selection:bg-zinc-100 dark:selection:text-zinc-900 overflow-x-hidden">
+
+  <!-- App Shell -->
+  <div class="flex h-screen w-full overflow-hidden">
+
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="mobile-backdrop" onclick="toggleMobileSidebar(false)" class="fixed inset-0 bg-black/40 z-30 hidden lg:hidden backdrop-blur-[1px]"></div>
+
+    <!-- Left Sidebar (220px fixed on desktop) -->
+    <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-[220px] shrink-0 bg-white dark:bg-zinc-900 border-r border-zinc-200 dark:border-zinc-800 flex flex-col transition-transform duration-200 -translate-x-full lg:translate-x-0">
+      <!-- Brand Header -->
+      <div class="h-12 px-3.5 flex items-center justify-between border-b border-zinc-200 dark:border-zinc-800 shrink-0">
+        <div class="flex items-center gap-2">
+          <div class="w-6 h-6 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center shadow-sm">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+          </div>
+          <span class="font-semibold text-[14px] tracking-tight">ResticUI</span>
+          <span class="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-zinc-700">v0.17.3</span>
+        </div>
+        <button onclick="toggleMobileSidebar(false)" class="lg:hidden p-1 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Repository Selector -->
+      <div class="p-2.5 border-b border-zinc-200 dark:border-zinc-800">
+        <label class="block text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-1.5 px-1">当前仓库上下文</label>
+        <div class="relative">
+          <select id="repo-selector" onchange="handleRepoChange(this.value)" class="w-full appearance-none bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 rounded-md pl-2.5 pr-7 py-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-400 cursor-pointer">
+            <option value="all">全部仓库 (3)</option>
+            <option value="prod-s3-r2">prod-s3-r2 (S3)</option>
+            <option value="nas-sftp-home">nas-sftp-home (SFTP)</option>
+            <option value="local-nvme-archive">local-nvme-archive (Local)</option>
+          </select>
+          <i data-lucide="chevrons-up-down" class="w-3.5 h-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+        </div>
+      </div>
+
+      <!-- Navigation Menu -->
+      <nav class="flex-1 p-2 space-y-0.5 overflow-y-auto" id="sidebar-nav">
+        <!-- Rendered by JS -->
+      </nav>
+
+      <!-- Bottom Status Widget -->
+      <div class="p-2.5 border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between bg-zinc-50/50 dark:bg-zinc-900/50">
+        <div class="flex items-center gap-2">
+          <span class="relative flex h-2 w-2">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+          </span>
+          <div class="leading-tight">
+            <div class="text-[11px] font-medium text-zinc-700 dark:text-zinc-300">Daemon Online</div>
+            <div class="text-[10px] font-mono text-zinc-400">PID 4821 · 0.4% CPU</div>
+          </div>
+        </div>
+        <button onclick="toggleTheme()" title="切换深浅色主题" class="p-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700 transition-colors">
+          <i id="theme-icon" data-lucide="moon" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <div class="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+
+      <!-- Top Header Bar (48px compact) -->
+      <header class="h-12 px-4 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <button onclick="toggleMobileSidebar(true)" class="lg:hidden p-1.5 -ml-1.5 rounded-md text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+            <i data-lucide="menu" class="w-4 h-4"></i>
+          </button>
+          <div class="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 truncate">
+            <span class="hidden sm:inline">ResticUI</span>
+            <i data-lucide="chevron-right" class="w-3.5 h-3.5 hidden sm:inline text-zinc-400"></i>
+            <h1 id="header-title" class="font-semibold text-zinc-900 dark:text-zinc-100 text-[13px] truncate">概览 (Overview)</h1>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <!-- Global Quick Search -->
+          <div class="relative hidden sm:block w-48 md:w-64">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+            <input id="global-search" type="text" oninput="handleGlobalSearch(this.value)" placeholder="搜索快照 ID、路径、计划..." class="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-md pl-8 pr-3 py-1 text-xs text-zinc-800 dark:text-zinc-200 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-400" />
+          </div>
+
+          <!-- Primary Action: Backup Now -->
+          <button onclick="triggerQuickBackup()" id="btn-backup-now" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-medium shadow-xs transition-colors shrink-0">
+            <i data-lucide="play" class="w-3 h-3 fill-current"></i>
+            <span>立即备份</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Active Task Live Banner (Visible when a job is running) -->
+      <div id="active-task-banner" class="hidden bg-zinc-900 dark:bg-zinc-900 text-zinc-100 border-b border-zinc-800 px-4 py-2 shrink-0">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="inline-flex items-center justify-center w-4 h-4">
+              <i data-lucide="loader-2" class="w-3.5 h-3.5 text-emerald-400 animate-spin"></i>
+            </span>
+            <span id="active-job-title" class="font-medium text-white truncate">正在执行备份: docker-volumes → prod-s3-r2</span>
+            <span id="active-job-file" class="hidden md:inline font-mono text-[11px] text-zinc-400 truncate max-w-md">/var/lib/docker/volumes/pgdata/_data/base/16384/2619</span>
+          </div>
+          <div class="flex items-center gap-3 shrink-0 tabular-nums">
+            <span id="active-job-stats" class="font-mono text-[11px] text-zinc-300">42% · 128.4 MB/s · ETA 00:08</span>
+            <button onclick="viewActiveJobLogs()" class="px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 transition-colors">查看日志</button>
+          </div>
+        </div>
+        <div class="w-full h-1 bg-zinc-800 rounded-full overflow-hidden mt-1.5">
+          <div id="active-job-progress" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Main Scrollable Viewport -->
+      <main id="main-content" class="flex-1 overflow-y-auto p-4">
+        <!-- View content injected dynamically by JS -->
+      </main>
+    </div>
+  </div>
+
+  <!-- ================= MODALS & DRAWERS ================= -->
+
+  <!-- 1. Plan Create/Edit Modal -->
+  <div id="plan-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-[1px] p-4">
+    <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+        <h2 id="plan-modal-title" class="text-sm font-semibold">新建备份计划</h2>
+        <button onclick="closeModal('plan-modal')" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-3.5 text-xs">
+        <input type="hidden" id="plan-id" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">计划名称 (Plan Name)</label>
+            <input id="plan-name" oninput="updatePlanCliPreview()" type="text" placeholder="例如: docker-volumes" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-400" />
+          </div>
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">目标仓库 (Target Repo)</label>
+            <select id="plan-repo" onchange="updatePlanCliPreview()" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-400">
+              <option value="prod-s3-r2">prod-s3-r2 (Cloudflare R2)</option>
+              <option value="nas-sftp-home">nas-sftp-home (Home NAS SFTP)</option>
+              <option value="local-nvme-archive">local-nvme-archive (Local NVMe)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">源路径 (Source Paths, 每行一个)</label>
+          <textarea id="plan-paths" oninput="updatePlanCliPreview()" rows="2" placeholder="/var/lib/docker/volumes&#10;/etc/nginx" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-400"></textarea>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">排除规则 (Excludes, 逗号分隔)</label>
+            <input id="plan-excludes" oninput="updatePlanCliPreview()" type="text" placeholder=".git, node_modules, *.tmp" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-400" />
+          </div>
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">标签 (Tags, 逗号分隔)</label>
+            <input id="plan-tags" oninput="updatePlanCliPreview()" type="text" placeholder="prod, docker, auto" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-400" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">Cron 调度表达式</label>
+            <input id="plan-cron" oninput="updatePlanCliPreview()" type="text" placeholder="0 2 * * *" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono focus:outline-none focus:ring-1 focus:ring-zinc-900 dark:focus:ring-zinc-400" />
+          </div>
+          <div class="flex items-end pb-1.5">
+            <span id="plan-cron-human" class="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1.5">
+              <i data-lucide="clock" class="w-3.5 h-3.5"></i>
+              <span>每天 02:00 执行</span>
+            </span>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">快照保留策略 (Retention Policy / Forget)</label>
+          <div class="grid grid-cols-4 gap-2">
+            <div>
+              <span class="block text-[10px] text-zinc-500 mb-0.5 font-mono">--keep-last</span>
+              <input id="plan-keep-last" oninput="updatePlanCliPreview()" type="number" min="0" value="5" class="w-full px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono tabular-nums" />
+            </div>
+            <div>
+              <span class="block text-[10px] text-zinc-500 mb-0.5 font-mono">--keep-daily</span>
+              <input id="plan-keep-daily" oninput="updatePlanCliPreview()" type="number" min="0" value="7" class="w-full px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono tabular-nums" />
+            </div>
+            <div>
+              <span class="block text-[10px] text-zinc-500 mb-0.5 font-mono">--keep-weekly</span>
+              <input id="plan-keep-weekly" oninput="updatePlanCliPreview()" type="number" min="0" value="4" class="w-full px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono tabular-nums" />
+            </div>
+            <div>
+              <span class="block text-[10px] text-zinc-500 mb-0.5 font-mono">--keep-monthly</span>
+              <input id="plan-keep-monthly" oninput="updatePlanCliPreview()" type="number" min="0" value="12" class="w-full px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono tabular-nums" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Equivalent CLI Command Preview -->
+        <div class="rounded-md bg-zinc-950 text-zinc-200 p-3 border border-zinc-800">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[10px] font-mono uppercase tracking-wider text-zinc-400">等效 Restic CLI 命令预览</span>
+            <button onclick="copyText(document.getElementById('plan-cli-preview').textContent)" class="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1">
+              <i data-lucide="copy" class="w-3 h-3"></i> 复制
+            </button>
+          </div>
+          <pre id="plan-cli-preview" class="font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-emerald-400"></pre>
+        </div>
+      </div>
+      <div class="px-4 py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 flex justify-end gap-2">
+        <button onclick="closeModal('plan-modal')" class="px-3 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-700">取消</button>
+        <button onclick="savePlan()" class="px-3 py-1.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:bg-zinc-800 dark:hover:bg-zinc-200">保存计划</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. File Browser Drawer (Snapshot Explorer) -->
+  <div id="explorer-drawer" class="fixed inset-0 z-50 hidden justify-end bg-black/40 backdrop-blur-[1px]">
+    <div class="bg-white dark:bg-zinc-900 w-full max-w-3xl h-full border-l border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col">
+      <!-- Drawer Header -->
+      <div class="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+        <div>
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-semibold">快照文件浏览器</h2>
+            <span id="explorer-snap-id" class="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono text-[11px] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700">a8f3d91c</span>
+          </div>
+          <p id="explorer-snap-meta" class="text-[11px] text-zinc-500 mt-0.5 font-mono">prod-s3-r2 · prod-node-01 · 2026-12-19 00:15:02</p>
+        </div>
+        <button onclick="closeExplorer()" class="p-1.5 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Breadcrumb & Toolbar -->
+      <div class="px-4 py-2 bg-zinc-50 dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+        <div id="explorer-breadcrumbs" class="flex items-center gap-1 font-mono text-xs overflow-x-auto">
+          <!-- Rendered by JS -->
+        </div>
+        <span id="explorer-selected-count" class="text-[11px] text-zinc-500 shrink-0 tabular-nums">已选 0 项</span>
+      </div>
+
+      <!-- File List Table -->
+      <div class="flex-1 overflow-y-auto">
+        <table class="w-full text-left border-collapse">
+          <thead class="sticky top-0 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500 uppercase">
+            <tr>
+              <th class="py-1.5 pl-4 pr-2 w-8"><input type="checkbox" id="explorer-select-all" onchange="toggleExplorerSelectAll(this.checked)" class="rounded border-zinc-300 dark:border-zinc-700" /></th>
+              <th class="py-1.5 px-2 font-medium">名称</th>
+              <th class="py-1.5 px-2 font-medium w-24">权限</th>
+              <th class="py-1.5 px-2 font-medium w-24 text-right">大小</th>
+              <th class="py-1.5 pl-2 pr-4 font-medium w-36 text-right">修改时间</th>
+            </tr>
+          </thead>
+          <tbody id="explorer-tbody" class="divide-y divide-zinc-100 dark:divide-zinc-800/70 text-xs">
+            <!-- Rendered by JS -->
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Drawer Footer -->
+      <div class="px-4 py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 flex items-center justify-between">
+        <div class="text-[11px] text-zinc-500 font-mono">restic ls --long <span id="explorer-cmd-id"></span></div>
+        <div class="flex items-center gap-2">
+          <button onclick="closeExplorer()" class="px-3 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-medium">关闭</button>
+          <button onclick="openRestoreModalFromExplorer()" class="px-3 py-1.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:bg-zinc-800 dark:hover:bg-zinc-200 inline-flex items-center gap-1.5">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+            <span>恢复选中项 (Restore)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Restore Dialog Modal -->
+  <div id="restore-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-[1px] p-4">
+    <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg shadow-xl w-full max-w-lg overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+        <h2 class="text-sm font-semibold">恢复快照数据 (Restore)</h2>
+        <button onclick="closeModal('restore-modal')" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-4 space-y-3.5 text-xs">
+        <div class="flex items-center justify-between px-2.5 py-2 rounded bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
+          <span class="text-zinc-500">源快照 ID</span>
+          <span id="restore-snap-id" class="font-mono font-semibold text-zinc-900 dark:text-zinc-100">a8f3d91c</span>
+        </div>
+
+        <div>
+          <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">包含路径 (--include)</label>
+          <input id="restore-include" oninput="updateRestoreCliPreview()" type="text" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+        </div>
+
+        <div>
+          <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">恢复目标目录 (--target)</label>
+          <input id="restore-target" oninput="updateRestoreCliPreview()" type="text" value="/tmp/restic-restore" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">覆盖策略 (--overwrite)</label>
+            <select id="restore-overwrite" onchange="updateRestoreCliPreview()" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950">
+              <option value="always">always (总是覆盖)</option>
+              <option value="if-newer">if-newer (仅更新时覆盖)</option>
+              <option value="never">never (跳过已存在文件)</option>
+            </select>
+          </div>
+          <div class="flex items-end pb-1.5">
+            <label class="inline-flex items-center gap-2 cursor-pointer">
+              <input id="restore-dryrun" onchange="updateRestoreCliPreview()" type="checkbox" class="rounded border-zinc-300 dark:border-zinc-700" />
+              <span class="text-zinc-700 dark:text-zinc-300">仅演练 (--dry-run)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="rounded-md bg-zinc-950 text-zinc-200 p-3 border border-zinc-800">
+          <div class="text-[10px] font-mono uppercase tracking-wider text-zinc-400 mb-1">等效 CLI 命令</div>
+          <pre id="restore-cli-preview" class="font-mono text-[11px] whitespace-pre-wrap text-emerald-400"></pre>
+        </div>
+      </div>
+      <div class="px-4 py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 flex justify-end gap-2">
+        <button onclick="closeModal('restore-modal')" class="px-3 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-medium">取消</button>
+        <button onclick="executeRestore()" class="px-3 py-1.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:bg-zinc-800 dark:hover:bg-zinc-200">开始恢复</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Add Repository Modal -->
+  <div id="repo-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-[1px] p-4">
+    <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg shadow-xl w-full max-w-lg overflow-hidden">
+      <div class="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+        <h2 class="text-sm font-semibold">添加存储仓库 (Add Repository)</h2>
+        <button onclick="closeModal('repo-modal')" class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">仓库名称</label>
+            <input id="new-repo-name" type="text" placeholder="例如: b2-offsite-backup" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+          </div>
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">后端类型 (Backend)</label>
+            <select id="new-repo-type" onchange="renderRepoBackendFields()" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950">
+              <option value="S3">S3 / Cloudflare R2 / MinIO</option>
+              <option value="SFTP">SFTP (SSH)</option>
+              <option value="REST">REST Server</option>
+              <option value="Local">Local Directory</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="repo-dynamic-fields" class="space-y-3">
+          <!-- Rendered by JS -->
+        </div>
+
+        <div>
+          <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">仓库加密密码 (RESTIC_PASSWORD)</label>
+          <input id="new-repo-pass" type="password" value="••••••••••••••••" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+        </div>
+
+        <div id="repo-test-result" class="hidden px-2.5 py-1.5 rounded text-[11px] font-mono"></div>
+      </div>
+      <div class="px-4 py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 flex items-center justify-between">
+        <button onclick="testRepoConnection()" class="px-3 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-medium hover:bg-zinc-50 dark:hover:bg-zinc-700 inline-flex items-center gap-1.5">
+          <i data-lucide="plug" class="w-3.5 h-3.5"></i>
+          <span>测试连接</span>
+        </button>
+        <div class="flex gap-2">
+          <button onclick="closeModal('repo-modal')" class="px-3 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-medium">取消</button>
+          <button onclick="saveNewRepo()" class="px-3 py-1.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:bg-zinc-800 dark:hover:bg-zinc-200">初始化并保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
+
+  <script>
+    // =========================================================================
+    // 1. MOCK DATA & APPLICATION STATE
+    // =========================================================================
+    const state = {
+      currentView: 'overview',
+      selectedRepo: 'all',
+      searchQuery: '',
+      theme: 'light',
+      selectedTaskId: 'task-101',
+      activeJob: null,
+      explorer: {
+        snapshotId: null,
+        currentPath: '/',
+        selectedItems: new Set()
+      },
+      restoreContext: {
+        snapshotId: null,
+        repo: null
+      },
+      repos: [
+        {
+          id: 'prod-s3-r2',
+          name: 'prod-s3-r2',
+          label: 'Cloudflare R2 (S3)',
+          type: 'S3',
+          uri: 's3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod',
+          encryption: 'AES-256 + Poly1305',
+          compression: 'auto (zstd)',
+          locked: false,
+          rawSizeGB: 1120,
+          dedupSizeGB: 86.4,
+          dedupRatio: 92.3,
+          snapshotsCount: 68,
+          lastCheck: '2 天前 · 通过'
+        },
+        {
+          id: 'nas-sftp-home',
+          name: 'nas-sftp-home',
+          label: 'Home NAS (SFTP)',
+          type: 'SFTP',
+          uri: 'sftp:backup@192.168.10.50:/volume1/restic-vault',
+          encryption: 'AES-256 + Poly1305',
+          compression: 'auto (zstd)',
+          locked: false,
+          rawSizeGB: 540,
+          dedupSizeGB: 42.1,
+          dedupRatio: 92.2,
+          snapshotsCount: 41,
+          lastCheck: '3 天前 · 通过'
+        },
+        {
+          id: 'local-nvme-archive',
+          name: 'local-nvme-archive',
+          label: 'Local NVMe Disk',
+          type: 'Local',
+          uri: '/mnt/nvme-backup/restic-archive',
+          encryption: 'AES-256 + Poly1305',
+          compression: 'max (zstd)',
+          locked: true,
+          rawSizeGB: 180,
+          dedupSizeGB: 14.3,
+          dedupRatio: 92.1,
+          snapshotsCount: 19,
+          lastCheck: '5 天前 · 通过'
+        }
+      ],
+      plans: [
+        {
+          id: 'plan-1',
+          name: 'pg-database-dump',
+          repo: 'prod-s3-r2',
+          paths: ['/var/backups/postgres', '/etc/postgresql'],
+          excludes: ['*.tmp', '*.lock'],
+          cron: '0 */6 * * *',
+          cronHuman: '每 6 小时执行',
+          retention: { last: 8, daily: 7, weekly: 4, monthly: 12 },
+          tags: ['prod', 'db', 'postgres'],
+          status: 'healthy',
+          lastRun: '12 分钟前',
+          nextRun: '今天 06:00'
+        },
+        {
+          id: 'plan-2',
+          name: 'docker-volumes',
+          repo: 'prod-s3-r2',
+          paths: ['/var/lib/docker/volumes', '/etc/nginx'],
+          excludes: ['node_modules', '*.log', 'cache/*'],
+          cron: '0 2 * * *',
+          cronHuman: '每天 02:00 执行',
+          retention: { last: 5, daily: 7, weekly: 4, monthly: 6 },
+          tags: ['prod', 'docker', 'infra'],
+          status: 'healthy',
+          lastRun: '22 小时前',
+          nextRun: '今天 02:00'
+        },
+        {
+          id: 'plan-3',
+          name: 'macbook-workspace',
+          repo: 'nas-sftp-home',
+          paths: ['/Users/dev/projects', '/Users/dev/.ssh'],
+          excludes: ['.git', 'node_modules', 'target/', 'dist/'],
+          cron: '0 23 * * *',
+          cronHuman: '每天 23:00 执行',
+          retention: { last: 10, daily: 14, weekly: 4, monthly: 6 },
+          tags: ['dev', 'macos', 'code'],
+          status: 'healthy',
+          lastRun: '1 小时前',
+          nextRun: '今天 23:00'
+        },
+        {
+          id: 'plan-4',
+          name: 'nas-photos',
+          repo: 'local-nvme-archive',
+          paths: ['/volume1/photos/2025', '/volume1/photos/2026'],
+          excludes: ['@eaDir', '.DS_Store', 'Thumbs.db'],
+          cron: '0 4 * * 0',
+          cronHuman: '每周日 04:00 执行',
+          retention: { last: 4, daily: 0, weekly: 8, monthly: 24 },
+          tags: ['media', 'archive'],
+          status: 'healthy',
+          lastRun: '5 天前',
+          nextRun: '周日 04:00'
+        }
+      ],
+      snapshots: [
+        { id: 'a8f3d91c', repo: 'prod-s3-r2', time: '2026-12-19 00:15:02', host: 'prod-node-01', paths: ['/var/backups/postgres', '/etc/postgresql'], tags: ['prod', 'db'], size: '18.4 GB' },
+        { id: '7c2e104b', repo: 'nas-sftp-home', time: '2026-12-18 23:00:14', host: 'macbook-pro-m4', paths: ['/Users/dev/projects', '/Users/dev/.ssh'], tags: ['dev', 'macos'], size: '4.12 GB' },
+        { id: 'e91b44f0', repo: 'prod-s3-r2', time: '2026-12-18 02:00:08', host: 'prod-node-01', paths: ['/var/lib/docker/volumes', '/etc/nginx'], tags: ['prod', 'docker'], size: '64.8 GB' },
+        { id: '3d5a89c2', repo: 'prod-s3-r2', time: '2026-12-18 00:15:05', host: 'prod-node-01', paths: ['/var/backups/postgres', '/etc/postgresql'], tags: ['prod', 'db'], size: '18.2 GB' },
+        { id: '9f02c7e1', repo: 'local-nvme-archive', time: '2026-12-14 04:00:19', host: 'synology-nas', paths: ['/volume1/photos/2025', '/volume1/photos/2026'], tags: ['media', 'archive'], size: '142.5 GB' },
+        { id: '5b81a3d4', repo: 'nas-sftp-home', time: '2026-12-17 23:00:11', host: 'macbook-pro-m4', paths: ['/Users/dev/projects', '/Users/dev/.ssh'], tags: ['dev', 'macos'], size: '4.09 GB' }
+      ],
+      tasks: [
+        {
+          id: 'task-101',
+          type: 'backup',
+          plan: 'pg-database-dump',
+          repo: 'prod-s3-r2',
+          status: 'success',
+          time: '2026-12-19 00:15:02',
+          duration: '14.2s',
+          dataAdded: '124.6 MiB',
+          command: 'restic -r s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod backup /var/backups/postgres /etc/postgresql --tag prod --tag db --exclude "*.tmp"',
+          stats: { filesNew: 4, filesChanged: 12, filesUnchanged: 1842, dirs: 86, dataAdded: '124.6 MiB', processed: '18.4 GiB' },
+          logs: `open repository\nrepository 8f12c9a0 opened (version 2, compression level auto)\nusing parent snapshot 3d5a89c2\nload index files\nstart scan on [/var/backups/postgres /etc/postgresql]\nstart backup on [/var/backups/postgres /etc/postgresql]\nscan finished in 0.482s: 1858 files, 18.412 GiB\n\nFiles:           4 new,    12 changed,  1842 unmodified\nDirs:            0 new,     3 changed,    83 unmodified\nData Blobs:     84 new\nTree Blobs:      4 new\nAdded to the repository: 124.618 MiB (48.210 MiB stored)\n\nprocessed 1858 files, 18.412 GiB in 0:14\nsnapshot a8f3d91c saved`
+        },
+        {
+          id: 'task-102',
+          type: 'forget --prune',
+          plan: 'docker-volumes',
+          repo: 'prod-s3-r2',
+          status: 'success',
+          time: '2026-12-18 02:18:40',
+          duration: '42.8s',
+          dataAdded: '-2.14 GiB',
+          command: 'restic -r s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod forget --keep-last 5 --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune',
+          stats: { filesNew: 0, filesChanged: 0, filesUnchanged: 0, dirs: 0, dataAdded: '-2.14 GiB (freed)', processed: '68 snapshots' },
+          logs: `Applying Policy: keep 5 latest, 7 daily, 4 weekly, 6 monthly snapshots\nremove 2 snapshots:\nID        Time                 Host          Tags\n-------------------------------------------------\n1a4c90b2  2026-11-10 02:00:04  prod-node-01  prod,docker\n6e7d21a9  2026-11-11 02:00:05  prod-node-01  prod,docker\n\n2 snapshots have been removed, running prune\nloading indexes...\nfinding data that is still used for 66 snapshots\n[0:12] 100.00%  66 / 66 snapshots\nrepacking packs...\nremoving 142 old packs\nfreed 2.142 GiB in 42.8s\ndone`
+        },
+        {
+          id: 'task-103',
+          type: 'check',
+          plan: 'Integrity Check',
+          repo: 'prod-s3-r2',
+          status: 'success',
+          time: '2026-12-17 03:00:00',
+          duration: '1m 18s',
+          dataAdded: '0 B',
+          command: 'restic -r s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod check --read-data-subset=5%',
+          stats: { filesNew: 0, filesChanged: 0, filesUnchanged: 0, dirs: 0, dataAdded: '0 B', processed: '4.32 GiB verified' },
+          logs: `using temporary cache in /tmp/restic-check-cache-928174\ncreate exclusive lock for repository\nload indexes\ncheck all packs\ncheck snapshots, trees and blobs\n[0:09] 100.00%  68 / 68 snapshots\nread 5.0% of data packs\n[1:08] 100.00%  128 / 128 packs\nno errors were found`
+        },
+        {
+          id: 'task-104',
+          type: 'backup',
+          plan: 'macbook-workspace',
+          repo: 'nas-sftp-home',
+          status: 'success',
+          time: '2026-12-18 23:00:14',
+          duration: '6.4s',
+          dataAdded: '18.2 MiB',
+          command: 'restic -r sftp:backup@192.168.10.50:/volume1/restic-vault backup /Users/dev/projects /Users/dev/.ssh --exclude .git --exclude node_modules',
+          stats: { filesNew: 19, filesChanged: 42, filesUnchanged: 14201, dirs: 1204, dataAdded: '18.2 MiB', processed: '4.12 GiB' },
+          logs: `open repository\nrepository 3c91a4b8 opened (version 2, compression level auto)\nusing parent snapshot 5b81a3d4\nFiles:          19 new,    42 changed, 14201 unmodified\nDirs:            2 new,    14 changed,  1188 unmodified\nAdded to the repository: 18.204 MiB (6.112 MiB stored)\nprocessed 14262 files, 4.120 GiB in 0:06\nsnapshot 7c2e104b saved`
+        }
+      ],
+      // Mock virtual filesystem for Snapshot File Explorer
+      mockFS: {
+        '/': [
+          { name: 'var', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-18 23:40' },
+          { name: 'etc', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-18 14:12' },
+          { name: 'Users', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-18 22:55' }
+        ],
+        '/var': [
+          { name: 'lib', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-18 23:40' },
+          { name: 'backups', type: 'dir', perm: 'drwxr-x---', size: '-', mtime: '2026-12-19 00:14' }
+        ],
+        '/var/lib': [
+          { name: 'docker', type: 'dir', perm: 'drwx--x---', size: '-', mtime: '2026-12-18 01:58' }
+        ],
+        '/var/lib/docker': [
+          { name: 'volumes', type: 'dir', perm: 'drwx-----x', size: '-', mtime: '2026-12-18 01:58' }
+        ],
+        '/var/lib/docker/volumes': [
+          { name: 'pgdata_prod', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-18 01:55' },
+          { name: 'redis_cache.rdb', type: 'file', perm: '-rw-r--r--', size: '48.2 MiB', mtime: '2026-12-18 01:58' },
+          { name: 'grafana.db', type: 'file', perm: '-rw-r-----', size: '112.4 MiB', mtime: '2026-12-18 01:42' }
+        ],
+        '/var/lib/docker/volumes/pgdata_prod': [
+          { name: 'PG_VERSION', type: 'file', perm: '-rw-------', size: '3 B', mtime: '2026-01-12 09:00' },
+          { name: 'postgresql.conf', type: 'file', perm: '-rw-------', size: '28.4 KiB', mtime: '2026-11-04 16:22' },
+          { name: 'base_dump_20261219.sql.zst', type: 'file', perm: '-rw-r-----', size: '4.82 GiB', mtime: '2026-12-19 00:10' }
+        ],
+        '/var/backups': [
+          { name: 'postgres', type: 'dir', perm: 'drwxr-x---', size: '-', mtime: '2026-12-19 00:14' }
+        ],
+        '/var/backups/postgres': [
+          { name: 'prod_all_2026-12-19.sql.gz', type: 'file', perm: '-rw-r-----', size: '1.84 GiB', mtime: '2026-12-19 00:14' },
+          { name: 'roles_2026-12-19.sql', type: 'file', perm: '-rw-r-----', size: '14.2 KiB', mtime: '2026-12-19 00:14' }
+        ],
+        '/etc': [
+          { name: 'nginx', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-15 11:20' },
+          { name: 'postgresql', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-01 08:10' }
+        ],
+        '/etc/nginx': [
+          { name: 'nginx.conf', type: 'file', perm: '-rw-r--r--', size: '4.1 KiB', mtime: '2026-12-15 11:20' },
+          { name: 'sites-enabled', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-15 11:20' }
+        ],
+        '/etc/nginx/sites-enabled': [
+          { name: 'api.example.com.conf', type: 'file', perm: '-rw-r--r--', size: '2.8 KiB', mtime: '2026-12-15 11:20' },
+          { name: 'restic-ui.conf', type: 'file', perm: '-rw-r--r--', size: '1.9 KiB', mtime: '2026-12-10 09:44' }
+        ],
+        '/etc/postgresql': [
+          { name: 'pg_hba.conf', type: 'file', perm: '-rw-r-----', size: '5.4 KiB', mtime: '2026-12-01 08:10' }
+        ],
+        '/Users': [
+          { name: 'dev', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-18 22:55' }
+        ],
+        '/Users/dev': [
+          { name: 'projects', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-18 22:55' },
+          { name: '.ssh', type: 'dir', perm: 'drwx------', size: '-', mtime: '2026-10-02 18:30' }
+        ],
+        '/Users/dev/projects': [
+          { name: 'restic-ui', type: 'dir', perm: 'drwxr-xr-x', size: '-', mtime: '2026-12-18 22:55' },
+          { name: 'go-backup-agent.go', type: 'file', perm: '-rw-r--r--', size: '18.6 KiB', mtime: '2026-12-18 22:40' },
+          { name: 'docker-compose.yml', type: 'file', perm: '-rw-r--r--', size: '3.2 KiB', mtime: '2026-12-17 19:15' }
+        ],
+        '/Users/dev/projects/restic-ui': [
+          { name: 'index.html', type: 'file', perm: '-rw-r--r--', size: '42.1 KiB', mtime: '2026-12-18 22:55' },
+          { name: 'README.md', type: 'file', perm: '-rw-r--r--', size: '4.8 KiB', mtime: '2026-12-18 21:10' }
+        ],
+        '/Users/dev/.ssh': [
+          { name: 'config', type: 'file', perm: '-rw-------', size: '1.2 KiB', mtime: '2026-10-02 18:30' },
+          { name: 'id_ed25519.pub', type: 'file', perm: '-rw-r--r--', size: '98 B', mtime: '2026-06-15 10:00' }
+        ]
+      }
+    };
+
+    const navItems = [
+      { id: 'overview', label: '概览', en: 'Overview', icon: 'layout-dashboard' },
+      { id: 'plans', label: '备份计划', en: 'Plans', icon: 'calendar-clock' },
+      { id: 'snapshots', label: '快照与恢复', en: 'Snapshots', icon: 'history' },
+      { id: 'repos', label: '仓库管理', en: 'Repositories', icon: 'database' },
+      { id: 'tasks', label: '任务与日志', en: 'Tasks & CLI', icon: 'terminal' }
+    ];
+
+    // =========================================================================
+    // 2. CORE NAVIGATION & FILTERING HELPERS
+    // =========================================================================
+    function renderSidebar() {
+      const nav = document.getElementById('sidebar-nav');
+      nav.innerHTML = navItems.map(item => {
+        const active = state.currentView === item.id;
+        return `
+          <button onclick="switchView('${item.id}')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+            active
+              ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/70 hover:text-zinc-900 dark:hover:text-zinc-100'
+          }">
+            <span class="flex items-center gap-2">
+              <i data-lucide="${item.icon}" class="w-3.5 h-3.5"></i>
+              <span>${item.label}</span>
+            </span>
+            <span class="text-[10px] ${active ? 'text-zinc-300 dark:text-zinc-600' : 'text-zinc-400 dark:text-zinc-500'}">${item.en}</span>
+          </button>
+        `;
+      }).join('');
+      lucide.createIcons();
+    }
+
+    function switchView(viewId) {
+      state.currentView = viewId;
+      const item = navItems.find(n => n.id === viewId);
+      document.getElementById('header-title').textContent = `${item.label} (${item.en})`;
+      renderSidebar();
+      renderCurrentView();
+      toggleMobileSidebar(false);
+    }
+
+    function handleRepoChange(repoId) {
+      state.selectedRepo = repoId;
+      renderCurrentView();
+    }
+
+    function handleGlobalSearch(q) {
+      state.searchQuery = q.trim().toLowerCase();
+      renderCurrentView();
+    }
+
+    function getFilteredData(list, repoKey = 'repo') {
+      return list.filter(item => {
+        const matchRepo = state.selectedRepo === 'all' || item[repoKey] === state.selectedRepo || item.id === state.selectedRepo;
+        if (!matchRepo) return false;
+        if (!state.searchQuery) return true;
+        return JSON.stringify(item).toLowerCase().includes(state.searchQuery);
+      });
+    }
+
+    function renderCurrentView() {
+      const main = document.getElementById('main-content');
+      if (state.currentView === 'overview') main.innerHTML = renderOverviewView();
+      else if (state.currentView === 'plans') main.innerHTML = renderPlansView();
+      else if (state.currentView === 'snapshots') main.innerHTML = renderSnapshotsView();
+      else if (state.currentView === 'repos') main.innerHTML = renderReposView();
+      else if (state.currentView === 'tasks') main.innerHTML = renderTasksView();
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 3. VIEW RENDERERS
+    // =========================================================================
+
+    // --- VIEW 1: OVERVIEW ---
+    function renderOverviewView() {
+      const repos = getFilteredData(state.repos, 'id');
+      const totalDedup = repos.reduce((s, r) => s + r.dedupSizeGB, 0).toFixed(1);
+      const totalRaw = (repos.reduce((s, r) => s + r.rawSizeGB, 0) / 1000).toFixed(2);
+      const totalSnaps = repos.reduce((s, r) => s + r.snapshotsCount, 0);
+      const plans = getFilteredData(state.plans);
+      const tasks = getFilteredData(state.tasks);
+
+      // 7-day mock deduplication growth chart data
+      const chartData = [
+        { day: '12/13', raw: 72, dedup: 14 },
+        { day: '12/14', raw: 78, dedup: 16 },
+        { day: '12/15', raw: 81, dedup: 17 },
+        { day: '12/16', raw: 85, dedup: 18 },
+        { day: '12/17', raw: 89, dedup: 19 },
+        { day: '12/18', raw: 94, dedup: 20 },
+        { day: '12/19', raw: 98, dedup: 21 }
+      ];
+
+      return `
+        <div class="space-y-4 max-w-[1400px] mx-auto">
+          <!-- 4 Compact KPI Cards -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5">
+              <div class="flex items-center justify-between text-zinc-500 dark:text-zinc-400 text-[11px] font-medium">
+                <span>去重后存储 (Deduplicated)</span>
+                <i data-lucide="hard-drive" class="w-3.5 h-3.5"></i>
+              </div>
+              <div class="mt-1.5 flex items-baseline gap-2">
+                <span class="text-xl font-semibold tracking-tight tabular-nums">${totalDedup} GB</span>
+                <span class="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 px-1.5 py-0.5 rounded">去重率 92.2%</span>
+              </div>
+              <div class="mt-1 text-[11px] text-zinc-500 tabular-nums">原始数据 ${totalRaw} TB · 压缩节省 38%</div>
+            </div>
+
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5">
+              <div class="flex items-center justify-between text-zinc-500 dark:text-zinc-400 text-[11px] font-medium">
+                <span>快照总数 (Snapshots)</span>
+                <i data-lucide="layers" class="w-3.5 h-3.5"></i>
+              </div>
+              <div class="mt-1.5 flex items-baseline gap-2">
+                <span class="text-xl font-semibold tracking-tight tabular-nums">${totalSnaps}</span>
+                <span class="text-[11px] text-zinc-500">跨 ${repos.length} 个仓库</span>
+              </div>
+              <div class="mt-1 text-[11px] text-zinc-500">最新快照: <span class="font-mono text-zinc-700 dark:text-zinc-300">12 分钟前</span></div>
+            </div>
+
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5">
+              <div class="flex items-center justify-between text-zinc-500 dark:text-zinc-400 text-[11px] font-medium">
+                <span>计划健康度 (Backup Plans)</span>
+                <i data-lucide="activity" class="w-3.5 h-3.5"></i>
+              </div>
+              <div class="mt-1.5 flex items-baseline gap-2">
+                <span class="text-xl font-semibold tracking-tight tabular-nums">${plans.length} / ${plans.length}</span>
+                <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">全部正常</span>
+              </div>
+              <div class="mt-1 text-[11px] text-zinc-500 tabular-nums">下次执行: <span class="font-mono text-zinc-700 dark:text-zinc-300">今天 02:00</span></div>
+            </div>
+
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5">
+              <div class="flex items-center justify-between text-zinc-500 dark:text-zinc-400 text-[11px] font-medium">
+                <span>完整性校验 (Last Check)</span>
+                <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+              </div>
+              <div class="mt-1.5 flex items-baseline gap-2">
+                <span class="text-xl font-semibold tracking-tight text-emerald-600 dark:text-emerald-400">通过</span>
+                <span class="text-[11px] text-zinc-500">0 错误</span>
+              </div>
+              <div class="mt-1 text-[11px] text-zinc-500 font-mono truncate">2 天前 · --read-data-subset=5%</div>
+            </div>
+          </div>
+
+          <!-- Storage & Deduplication Visualization -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-3">
+            <div class="lg:col-span-2 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5">
+              <div class="flex items-center justify-between mb-3">
+                <div>
+                  <h2 class="text-xs font-semibold">存储增长与去重效率 (近 7 次运行)</h2>
+                  <p class="text-[11px] text-zinc-500">原始扫描数据量 vs. 实际去重写入仓库体积</p>
+                </div>
+                <div class="flex items-center gap-3 text-[11px]">
+                  <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-xs bg-zinc-200 dark:bg-zinc-700 inline-block"></span>原始数据</span>
+                  <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-xs bg-zinc-900 dark:bg-emerald-500 inline-block"></span>去重存储</span>
+                </div>
+              </div>
+              <div class="h-36 flex items-end justify-between gap-2 pt-4 px-1">
+                ${chartData.map(d => `
+                  <div class="flex-1 flex flex-col items-center gap-1.5 group">
+                    <div class="w-full max-w-[44px] h-24 bg-zinc-100 dark:bg-zinc-800/80 rounded-t relative overflow-hidden flex items-end">
+                      <div class="w-full bg-zinc-200 dark:bg-zinc-700 transition-all" style="height: ${d.raw}%"></div>
+                      <div class="w-full bg-zinc-900 dark:bg-emerald-500 absolute bottom-0 left-0 transition-all" style="height: ${d.dedup}%"></div>
+                    </div>
+                    <span class="text-[10px] font-mono text-zinc-500 tabular-nums">${d.day}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Repo Quick Health -->
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5 flex flex-col justify-between">
+              <div>
+                <h2 class="text-xs font-semibold mb-2.5">仓库存储分布</h2>
+                <div class="space-y-3">
+                  ${repos.map(r => `
+                    <div>
+                      <div class="flex items-center justify-between text-[11px] mb-1">
+                        <span class="font-mono font-medium text-zinc-800 dark:text-zinc-200">${r.name}</span>
+                        <span class="tabular-nums text-zinc-500">${r.dedupSizeGB} GB <span class="text-emerald-600 dark:text-emerald-400">(${r.dedupRatio}%)</span></span>
+                      </div>
+                      <div class="w-full h-1.5 bg-zinc-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+                        <div class="h-full bg-zinc-900 dark:bg-zinc-200 rounded-full" style="width: ${Math.min(100, (r.dedupSizeGB / 100) * 100)}%"></div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+              <button onclick="switchView('repos')" class="mt-3 w-full py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors">
+                管理仓库与维护任务 →
+              </button>
+            </div>
+          </div>
+
+          <!-- Recent Tasks Dense Table -->
+          <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+            <div class="px-3.5 py-2.5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+              <h2 class="text-xs font-semibold">最近任务执行记录 (Recent Operations)</h2>
+              <button onclick="switchView('tasks')" class="text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">查看全部日志 →</button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-zinc-50 dark:bg-zinc-950/60 border-b border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
+                  <tr>
+                    <th class="py-2 pl-3.5 pr-2 font-medium">状态</th>
+                    <th class="py-2 px-2 font-medium">操作类型</th>
+                    <th class="py-2 px-2 font-medium">计划 / 目标</th>
+                    <th class="py-2 px-2 font-medium">仓库</th>
+                    <th class="py-2 px-2 font-medium">执行时间</th>
+                    <th class="py-2 px-2 font-medium text-right">耗时</th>
+                    <th class="py-2 pl-2 pr-3.5 font-medium text-right">数据变化</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/70 text-xs tabular-nums">
+                  ${tasks.slice(0, 6).map(t => `
+                    <tr onclick="openTaskLogs('${t.id}')" class="hover:bg-zinc-50 dark:hover:bg-zinc-800/50 cursor-pointer transition-colors">
+                      <td class="py-2 pl-3.5 pr-2">
+                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/60">
+                          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>成功
+                        </span>
+                      </td>
+                      <td class="py-2 px-2 font-mono text-[11px] font-medium">${t.type}</td>
+                      <td class="py-2 px-2 font-medium text-zinc-800 dark:text-zinc-200">${t.plan}</td>
+                      <td class="py-2 px-2 font-mono text-[11px] text-zinc-500">${t.repo}</td>
+                      <td class="py-2 px-2 font-mono text-[11px] text-zinc-500">${t.time}</td>
+                      <td class="py-2 px-2 font-mono text-[11px] text-right text-zinc-600 dark:text-zinc-400">${t.duration}</td>
+                      <td class="py-2 pl-2 pr-3.5 font-mono text-[11px] text-right ${t.dataAdded.startsWith('-') ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-700 dark:text-zinc-300'}">${t.dataAdded}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- VIEW 2: BACKUP PLANS ---
+    function renderPlansView() {
+      const plans = getFilteredData(state.plans);
+      return `
+        <div class="space-y-3 max-w-[1400px] mx-auto">
+          <div class="flex items-center justify-between">
+            <p class="text-xs text-zinc-500">管理定时备份任务、排除规则与快照保留策略 (Forget / Prune)</p>
+            <button onclick="openPlanModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:bg-zinc-800 dark:hover:bg-zinc-200">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>新建计划</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 gap-2.5">
+            ${plans.map(p => `
+              <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-3.5 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div class="space-y-1.5 min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                      <span class="font-mono font-semibold text-[13px] text-zinc-900 dark:text-zinc-100">${p.name}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 font-mono text-[10px] text-zinc-600 dark:text-zinc-300">→ ${p.repo}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono text-[10px] text-zinc-600 dark:text-zinc-400" title="Cron 调度">
+                        <i data-lucide="clock" class="w-2.5 h-2.5 inline mr-0.5"></i>${p.cron} (${p.cronHuman})
+                      </span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-500">
+                      <div class="font-mono"><span class="text-zinc-400">源路径:</span> ${p.paths.join(', ')}</div>
+                      <div class="font-mono"><span class="text-zinc-400">排除:</span> ${p.excludes.join(', ') || '无'}</div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span class="text-[10px] text-zinc-400 mr-1">保留策略:</span>
+                      <span class="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/60 font-mono text-[10px]">${p.retention.last} last</span>
+                      <span class="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/60 font-mono text-[10px]">${p.retention.daily}d</span>
+                      <span class="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/60 font-mono text-[10px]">${p.retention.weekly}w</span>
+                      <span class="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/60 font-mono text-[10px]">${p.retention.monthly}m</span>
+                      <span class="text-zinc-300 dark:text-zinc-700 mx-1">|</span>
+                      ${p.tags.map(tag => `<span class="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 font-mono text-[10px]">#${tag}</span>`).join('')}
+                    </div>
+                  </div>
+
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button onclick="runSimulatedJob('backup', '${p.name}', '${p.repo}')" class="px-2.5 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-[11px] font-medium inline-flex items-center gap-1">
+                      <i data-lucide="play" class="w-3 h-3"></i> 立即执行
+                    </button>
+                    <button onclick="openPlanModal('${p.id}')" class="px-2.5 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-[11px] font-medium">
+                      编辑策略 / CLI
+                    </button>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // --- VIEW 3: SNAPSHOTS ---
+    function renderSnapshotsView() {
+      const snaps = getFilteredData(state.snapshots);
+      return `
+        <div class="space-y-3 max-w-[1400px] mx-auto">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs text-zinc-500">共 <span class="font-mono font-semibold text-zinc-900 dark:text-zinc-100">${snaps.length}</span> 个快照 · 点击「浏览文件」可按目录树勾选单文件恢复</div>
+            <button onclick="runSimulatedJob('forget --prune', 'Policy Prune', state.selectedRepo === 'all' ? 'prod-s3-r2' : state.selectedRepo)" class="px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-xs font-medium inline-flex items-center gap-1.5">
+              <i data-lucide="scissors" class="w-3.5 h-3.5"></i> 执行保留策略清理 (Prune)
+            </button>
+          </div>
+
+          <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-zinc-50 dark:bg-zinc-950/60 border-b border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
+                  <tr>
+                    <th class="py-2 pl-3.5 pr-2 font-medium">Snapshot ID</th>
+                    <th class="py-2 px-2 font-medium">创建时间</th>
+                    <th class="py-2 px-2 font-medium">仓库</th>
+                    <th class="py-2 px-2 font-medium">主机 (Host)</th>
+                    <th class="py-2 px-2 font-medium">备份路径 (Paths)</th>
+                    <th class="py-2 px-2 font-medium">标签</th>
+                    <th class="py-2 px-2 font-medium text-right">大小</th>
+                    <th class="py-2 pl-2 pr-3.5 font-medium text-right">操作</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/70 text-xs tabular-nums">
+                  ${snaps.map(s => `
+                    <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors">
+                      <td class="py-2 pl-3.5 pr-2">
+                        <button onclick="copyText('${s.id}')" title="点击复制 ID" class="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1">
+                          ${s.id}
+                          <i data-lucide="copy" class="w-2.5 h-2.5 text-zinc-400"></i>
+                        </button>
+                      </td>
+                      <td class="py-2 px-2 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 whitespace-nowrap">${s.time}</td>
+                      <td class="py-2 px-2 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">${s.repo}</td>
+                      <td class="py-2 px-2 font-mono text-[11px]">${s.host}</td>
+                      <td class="py-2 px-2 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 max-w-[220px] truncate" title="${s.paths.join(', ')}">${s.paths.join(', ')}</td>
+                      <td class="py-2 px-2">
+                        <div class="flex gap-1 flex-wrap">
+                          ${s.tags.map(t => `<span class="px-1.5 py-0.2 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 font-mono text-[10px]">${t}</span>`).join('')}
+                        </div>
+                      </td>
+                      <td class="py-2 px-2 font-mono text-[11px] text-right">${s.size}</td>
+                      <td class="py-2 pl-2 pr-3.5 text-right whitespace-nowrap">
+                        <div class="inline-flex items-center gap-1">
+                          <button onclick="openExplorer('${s.id}')" class="px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-[11px] font-medium">浏览文件</button>
+                          <button onclick="openRestoreModal('${s.id}', '/')" class="px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-[11px] font-medium">恢复</button>
+                          <button onclick="forgetSnapshot('${s.id}')" title="移除快照 (Forget)" class="p-1 rounded border border-zinc-200 dark:border-zinc-700 text-zinc-400 hover:text-rose-600 hover:border-rose-200 dark:hover:border-rose-800">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // --- VIEW 4: REPOSITORIES ---
+    function renderReposView() {
+      const repos = getFilteredData(state.repos, 'id');
+      return `
+        <div class="space-y-3 max-w-[1400px] mx-auto">
+          <div class="flex items-center justify-between">
+            <p class="text-xs text-zinc-500">管理 S3 / R2、SFTP、REST Server 与本地存储仓库，支持一键校验与解锁</p>
+            <button onclick="openRepoModal()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-medium hover:bg-zinc-800 dark:hover:bg-zinc-200">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>添加仓库</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            ${repos.map(r => `
+              <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 flex flex-col justify-between gap-3">
+                <div class="space-y-2">
+                  <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                      <span class="font-mono font-semibold text-sm">${r.name}</span>
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700">${r.type}</span>
+                    </div>
+                    ${r.locked
+                      ? `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200/70 dark:border-amber-800/70"><i data-lucide="lock" class="w-2.5 h-2.5"></i>已锁定 (Locked)</span>`
+                      : `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/70"><i data-lucide="unlock" class="w-2.5 h-2.5"></i>就绪</span>`
+                    }
+                  </div>
+
+                  <div class="font-mono text-[11px] text-zinc-500 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 rounded border border-zinc-200/70 dark:border-zinc-800 truncate" title="${r.uri}">${r.uri}</div>
+
+                  <div class="grid grid-cols-3 gap-2 pt-1 text-[11px] tabular-nums">
+                    <div>
+                      <div class="text-zinc-400 text-[10px]">去重后体积</div>
+                      <div class="font-semibold">${r.dedupSizeGB} GB <span class="text-emerald-600 dark:text-emerald-400 font-normal">(${r.dedupRatio}%)</span></div>
+                    </div>
+                    <div>
+                      <div class="text-zinc-400 text-[10px]">加密与压缩</div>
+                      <div class="font-mono text-[10px]">AES-256 · ${r.compression}</div>
+                    </div>
+                    <div>
+                      <div class="text-zinc-400 text-[10px]">上次校验</div>
+                      <div>${r.lastCheck}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="pt-2.5 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between gap-2">
+                  <span class="text-[11px] text-zinc-500 tabular-nums">${r.snapshotsCount} 个快照</span>
+                  <div class="flex items-center gap-1.5">
+                    <button onclick="runSimulatedJob('check', 'Repository Check', '${r.id}')" class="px-2.5 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-[11px] font-medium">Check 校验</button>
+                    <button onclick="runSimulatedJob('prune', 'Repository Prune', '${r.id}')" class="px-2.5 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-[11px] font-medium">Prune 清理</button>
+                    <button onclick="unlockRepo('${r.id}')" class="px-2.5 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-[11px] font-medium ${r.locked ? 'text-amber-600 dark:text-amber-400 border-amber-300 dark:border-amber-700' : ''}">Unlock 解锁</button>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // --- VIEW 5: TASKS & CLI LOGS ---
+    function renderTasksView() {
+      const tasks = getFilteredData(state.tasks);
+      const selected = tasks.find(t => t.id === state.selectedTaskId) || tasks[0];
+
+      return `
+        <div class="h-[calc(100vh-88px)] flex flex-col lg:flex-row gap-3 max-w-[1400px] mx-auto">
+          <!-- Left Pane: Task List -->
+          <div class="w-full lg:w-80 shrink-0 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg flex flex-col overflow-hidden max-h-60 lg:max-h-full">
+            <div class="px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 text-xs font-semibold flex items-center justify-between">
+              <span>执行历史 (${tasks.length})</span>
+              <span class="text-[10px] font-normal text-zinc-400">点击查看终端输出</span>
+            </div>
+            <div class="flex-1 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800/70">
+              ${tasks.map(t => {
+                const isSel = selected && selected.id === t.id;
+                return `
+                  <button onclick="selectTask('${t.id}')" class="w-full text-left px-3 py-2.5 transition-colors ${isSel ? 'bg-zinc-100 dark:bg-zinc-800' : 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40'}">
+                    <div class="flex items-center justify-between mb-1">
+                      <span class="flex items-center gap-1.5 font-mono text-[11px] font-semibold">
+                        <span class="w-1.5 h-1.5 rounded-full ${t.status === 'running' ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'}"></span>
+                        ${t.type}
+                      </span>
+                      <span class="font-mono text-[10px] text-zinc-400 tabular-nums">${t.duration}</span>
+                    </div>
+                    <div class="text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate">${t.plan}</div>
+                    <div class="flex items-center justify-between mt-1 text-[10px] font-mono text-zinc-500 tabular-nums">
+                      <span>${t.repo}</span>
+                      <span>${t.time.split(' ')[1]}</span>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Right Pane: Dark Terminal Viewer -->
+          ${selected ? `
+            <div class="flex-1 bg-zinc-950 text-zinc-200 border border-zinc-800 rounded-lg flex flex-col overflow-hidden min-h-[360px]">
+              <div class="px-3.5 py-2.5 bg-zinc-900 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <i data-lucide="terminal" class="w-3.5 h-3.5 text-emerald-400 shrink-0"></i>
+                  <span class="font-mono text-xs font-semibold text-white truncate">${selected.plan} (${selected.type})</span>
+                </div>
+                <button onclick="copyText(\`${selected.command.replace(/`/g, '\\`')}\`)" class="px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[11px] text-zinc-200 inline-flex items-center gap-1">
+                  <i data-lucide="copy" class="w-3 h-3"></i> Copy Command
+                </button>
+              </div>
+
+              <!-- Executed Command -->
+              <div class="px-3.5 py-2 bg-zinc-900/50 border-b border-zinc-800/80 font-mono text-[11px] text-emerald-400 break-all">
+                $ ${selected.command}
+              </div>
+
+              <!-- Structured Summary Stats -->
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 px-3.5 py-2.5 border-b border-zinc-800/80 bg-zinc-900/30 text-[11px] font-mono tabular-nums">
+                <div><span class="text-zinc-500 block text-[10px]">Files (New/Chg)</span>${selected.stats.filesNew} / ${selected.stats.filesChanged}</div>
+                <div><span class="text-zinc-500 block text-[10px]">Unmodified</span>${selected.stats.filesUnchanged}</div>
+                <div><span class="text-zinc-500 block text-[10px]">Data Added</span><span class="text-emerald-400">${selected.stats.dataAdded}</span></div>
+                <div><span class="text-zinc-500 block text-[10px]">Processed</span>${selected.stats.processed}</div>
+              </div>
+
+              <!-- Raw Stdout/Stderr -->
+              <pre class="flex-1 p-3.5 font-mono text-[11px] leading-relaxed text-zinc-300 overflow-auto whitespace-pre-wrap">${selected.logs}</pre>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 4. INTERACTIVE MODALS, FILE EXPLORER & SIMULATIONS
+    // =========================================================================
+
+    // --- Live Simulated Job Engine ---
+    function triggerQuickBackup() {
+      const targetRepo = state.selectedRepo === 'all' ? 'prod-s3-r2' : state.selectedRepo;
+      const plan = state.plans.find(p => p.repo === targetRepo) || state.plans[0];
+      runSimulatedJob('backup', plan.name, plan.repo);
+    }
+
+    function runSimulatedJob(type, planName, repoId) {
+      if (state.activeJob) {
+        showToast('已有任务正在执行中，请稍候', 'amber');
+        return;
+      }
+
+      const jobId = 'task-' + Date.now();
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
+      const repoObj = state.repos.find(r => r.id === repoId) || state.repos[0];
+
+      const newTask = {
+        id: jobId,
+        type,
+        plan: planName,
+        repo: repoId,
+        status: 'running',
+        time: nowStr,
+        duration: '0.0s',
+        dataAdded: '计算中...',
+        command: `restic -r ${repoObj.uri} ${type} ${type === 'backup' ? '/var/lib/docker/volumes --tag manual' : ''}`.trim(),
+        stats: { filesNew: 0, filesChanged: 0, filesUnchanged: 0, dirs: 0, dataAdded: '0 B', processed: '0 B' },
+        logs: `open repository\nrepository ${repoId} opened (version 2, compression level auto)\nacquiring lock...\nstarting ${type} operation...\n`
+      };
+
+      state.tasks.unshift(newTask);
+      state.selectedTaskId = jobId;
+
+      const banner = document.getElementById('active-task-banner');
+      banner.classList.remove('hidden');
+      document.getElementById('active-job-title').textContent = `正在执行 ${type}: ${planName} → ${repoId}`;
+
+      const sampleFiles = [
+        '/var/lib/docker/volumes/pgdata/_data/base/16384/2619',
+        '/etc/nginx/sites-enabled/api.example.com.conf',
+        '/var/backups/postgres/prod_all_2026-12-19.sql.gz',
+        '/Users/dev/projects/restic-ui/index.html'
+      ];
+
+      let progress = 0;
+      let elapsed = 0;
+      state.activeJob = setInterval(() => {
+        progress += Math.floor(Math.random() * 18) + 12;
+        elapsed += 0.6;
+        if (progress >= 100) progress = 100;
+
+        const speed = (85 + Math.random() * 65).toFixed(1);
+        const eta = Math.max(0, Math.ceil((100 - progress) / 20));
+        const curFile = sampleFiles[Math.floor(Math.random() * sampleFiles.length)];
+
+        document.getElementById('active-job-progress').style.width = `${progress}%`;
+        document.getElementById('active-job-file').textContent = curFile;
+        document.getElementById('active-job-stats').textContent = `${progress}% · ${speed} MB/s · ETA 00:0${eta}`;
+
+        newTask.duration = `${elapsed.toFixed(1)}s`;
+        newTask.logs += `[${progress}%] processing ${curFile} (${speed} MB/s)\n`;
+        if (state.currentView === 'tasks') renderCurrentView();
+
+        if (progress >= 100) {
+          clearInterval(state.activeJob);
+          state.activeJob = null;
+          newTask.status = 'success';
+          newTask.dataAdded = type === 'backup' ? '32.4 MiB' : (type.includes('prune') ? '-410 MiB' : '0 B');
+          newTask.stats = { filesNew: 6, filesChanged: 14, filesUnchanged: 2104, dirs: 92, dataAdded: newTask.dataAdded, processed: '6.42 GiB' };
+
+          if (type === 'backup') {
+            const newSnapId = Math.random().toString(16).substring(2, 10);
+            newTask.logs += `\nFiles: 6 new, 14 changed, 2104 unmodified\nAdded to the repository: 32.410 MiB\nsnapshot ${newSnapId} saved\n`;
+            state.snapshots.unshift({
+              id: newSnapId,
+              repo: repoId,
+              time: nowStr,
+              host: 'prod-node-01',
+              paths: ['/var/lib/docker/volumes'],
+              tags: ['manual', 'ui'],
+              size: '6.42 GB'
+            });
+            repoObj.snapshotsCount += 1;
+          } else {
+            newTask.logs += `\noperation ${type} completed with 0 errors.\n`;
+          }
+
+          setTimeout(() => {
+            banner.classList.add('hidden');
+            showToast(`${type} 任务 (${planName}) 已完成`, 'emerald');
+            renderCurrentView();
+          }, 600);
+        }
+      }, 450);
+
+      renderCurrentView();
+    }
+
+    function viewActiveJobLogs() {
+      switchView('tasks');
+    }
+
+    function openTaskLogs(taskId) {
+      state.selectedTaskId = taskId;
+      switchView('tasks');
+    }
+
+    function selectTask(taskId) {
+      state.selectedTaskId = taskId;
+      renderCurrentView();
+    }
+
+    // --- Plan Modal ---
+    function openPlanModal(planId = null) {
+      const modal = document.getElementById('plan-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      if (planId) {
+        const p = state.plans.find(x => x.id === planId);
+        document.getElementById('plan-modal-title').textContent = `编辑备份计划: ${p.name}`;
+        document.getElementById('plan-id').value = p.id;
+        document.getElementById('plan-name').value = p.name;
+        document.getElementById('plan-repo').value = p.repo;
+        document.getElementById('plan-paths').value = p.paths.join('\n');
+        document.getElementById('plan-excludes').value = p.excludes.join(', ');
+        document.getElementById('plan-tags').value = p.tags.join(', ');
+        document.getElementById('plan-cron').value = p.cron;
+        document.getElementById('plan-keep-last').value = p.retention.last;
+        document.getElementById('plan-keep-daily').value = p.retention.daily;
+        document.getElementById('plan-keep-weekly').value = p.retention.weekly;
+        document.getElementById('plan-keep-monthly').value = p.retention.monthly;
+      } else {
+        document.getElementById('plan-modal-title').textContent = '新建备份计划';
+        document.getElementById('plan-id').value = '';
+        document.getElementById('plan-name').value = 'app-config-backup';
+        document.getElementById('plan-repo').value = 'prod-s3-r2';
+        document.getElementById('plan-paths').value = '/etc/nginx\n/opt/app/config';
+        document.getElementById('plan-excludes').value = '*.log, *.tmp';
+        document.getElementById('plan-tags').value = 'prod, config';
+        document.getElementById('plan-cron').value = '0 3 * * *';
+        document.getElementById('plan-keep-last').value = 5;
+        document.getElementById('plan-keep-daily').value = 7;
+        document.getElementById('plan-keep-weekly').value = 4;
+        document.getElementById('plan-keep-monthly').value = 12;
+      }
+      updatePlanCliPreview();
+      lucide.createIcons();
+    }
+
+    function updatePlanCliPreview() {
+      const repoId = document.getElementById('plan-repo').value;
+      const repoObj = state.repos.find(r => r.id === repoId) || state.repos[0];
+      const paths = document.getElementById('plan-paths').value.split('\n').map(s => s.trim()).filter(Boolean);
+      const excludes = document.getElementById('plan-excludes').value.split(',').map(s => s.trim()).filter(Boolean);
+      const tags = document.getElementById('plan-tags').value.split(',').map(s => s.trim()).filter(Boolean);
+      const kLast = document.getElementById('plan-keep-last').value || 0;
+      const kDaily = document.getElementById('plan-keep-daily').value || 0;
+      const kWeekly = document.getElementById('plan-keep-weekly').value || 0;
+      const kMonthly = document.getElementById('plan-keep-monthly').value || 0;
+
+      const backupCmd = [
+        `restic -r ${repoObj.uri} backup`,
+        ...paths,
+        ...excludes.map(e => `--exclude "${e}"`),
+        ...tags.map(t => `--tag ${t}`)
+      ].join(' \\\n  ');
+
+      const forgetCmd = `restic -r ${repoObj.uri} forget --keep-last ${kLast} --keep-daily ${kDaily} --keep-weekly ${kWeekly} --keep-monthly ${kMonthly} --prune`;
+
+      document.getElementById('plan-cli-preview').textContent = `# 1. 执行备份\n${backupCmd}\n\n# 2. 应用保留策略\n${forgetCmd}`;
+    }
+
+    function savePlan() {
+      const id = document.getElementById('plan-id').value;
+      const planObj = {
+        id: id || 'plan-' + Date.now(),
+        name: document.getElementById('plan-name').value.trim() || 'unnamed-plan',
+        repo: document.getElementById('plan-repo').value,
+        paths: document.getElementById('plan-paths').value.split('\n').map(s => s.trim()).filter(Boolean),
+        excludes: document.getElementById('plan-excludes').value.split(',').map(s => s.trim()).filter(Boolean),
+        tags: document.getElementById('plan-tags').value.split(',').map(s => s.trim()).filter(Boolean),
+        cron: document.getElementById('plan-cron').value.trim() || '0 2 * * *',
+        cronHuman: '自定义 Cron 调度',
+        retention: {
+          last: Number(document.getElementById('plan-keep-last').value),
+          daily: Number(document.getElementById('plan-keep-daily').value),
+          weekly: Number(document.getElementById('plan-keep-weekly').value),
+          monthly: Number(document.getElementById('plan-keep-monthly').value)
+        },
+        status: 'healthy',
+        lastRun: '尚未执行',
+        nextRun: '按计划'
+      };
+
+      if (id) {
+        const idx = state.plans.findIndex(p => p.id === id);
+        if (idx !== -1) state.plans[idx] = planObj;
+      } else {
+        state.plans.push(planObj);
+      }
+
+      closeModal('plan-modal');
+      showToast(`备份计划 ${planObj.name} 已保存`, 'emerald');
+      renderCurrentView();
+    }
+
+    // --- Snapshot File Explorer ---
+    function openExplorer(snapId) {
+      const snap = state.snapshots.find(s => s.id === snapId);
+      if (!snap) return;
+      state.explorer.snapshotId = snapId;
+      state.explorer.currentPath = '/';
+      state.explorer.selectedItems.clear();
+
+      document.getElementById('explorer-snap-id').textContent = snap.id;
+      document.getElementById('explorer-cmd-id').textContent = snap.id;
+      document.getElementById('explorer-snap-meta').textContent = `${snap.repo} · ${snap.host} · ${snap.time}`;
+
+      const drawer = document.getElementById('explorer-drawer');
+      drawer.classList.remove('hidden');
+      drawer.classList.add('flex');
+      renderExplorerContent();
+    }
+
+    function closeExplorer() {
+      const drawer = document.getElementById('explorer-drawer');
+      drawer.classList.add('hidden');
+      drawer.classList.remove('flex');
+    }
+
+    function navigateExplorer(path) {
+      state.explorer.currentPath = path;
+      renderExplorerContent();
+    }
+
+    function renderExplorerContent() {
+      const cur = state.explorer.currentPath;
+      const items = state.mockFS[cur] || [];
+
+      // Breadcrumbs
+      const parts = cur.split('/').filter(Boolean);
+      let acc = '';
+      const bcHtml = [`<button onclick="navigateExplorer('/')" class="hover:underline text-zinc-600 dark:text-zinc-300 font-semibold">/</button>`];
+      parts.forEach(p => {
+        acc += '/' + p;
+        const target = acc;
+        bcHtml.push(`<span class="text-zinc-400">/</span><button onclick="navigateExplorer('${target}')" class="hover:underline text-zinc-700 dark:text-zinc-200">${p}</button>`);
+      });
+      document.getElementById('explorer-breadcrumbs').innerHTML = bcHtml.join('');
+      document.getElementById('explorer-selected-count').textContent = `已选 ${state.explorer.selectedItems.size} 项`;
+      document.getElementById('explorer-select-all').checked = false;
+
+      // Table rows
+      const tbody = document.getElementById('explorer-tbody');
+      let rows = '';
+      if (cur !== '/') {
+        const parent = cur.substring(0, cur.lastIndexOf('/')) || '/';
+        rows += `
+          <tr onclick="navigateExplorer('${parent}')" class="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 cursor-pointer">
+            <td class="py-2 pl-4 pr-2"></td>
+            <td class="py-2 px-2 font-mono text-zinc-500 flex items-center gap-2">
+              <i data-lucide="corner-left-up" class="w-3.5 h-3.5"></i> ..
+            </td>
+            <td colspan="3"></td>
+          </tr>
+        `;
+      }
+
+      rows += items.map(item => {
+        const fullPath = cur === '/' ? `/${item.name}` : `${cur}/${item.name}`;
+        const checked = state.explorer.selectedItems.has(fullPath) ? 'checked' : '';
+        const icon = item.type === 'dir' ? 'folder' : 'file-text';
+        const iconColor = item.type === 'dir' ? 'text-blue-500 fill-blue-500/20' : 'text-zinc-400';
+        return `
+          <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors">
+            <td class="py-2 pl-4 pr-2">
+              <input type="checkbox" ${checked} onchange="toggleExplorerItem('${fullPath}', this.checked)" class="rounded border-zinc-300 dark:border-zinc-700" />
+            </td>
+            <td class="py-2 px-2 font-mono">
+              ${item.type === 'dir'
+                ? `<button onclick="navigateExplorer('${fullPath}')" class="flex items-center gap-2 text-zinc-900 dark:text-zinc-100 hover:underline font-medium"><i data-lucide="${icon}" class="w-3.5 h-3.5 ${iconColor}"></i>${item.name}/</button>`
+                : `<span class="flex items-center gap-2 text-zinc-700 dark:text-zinc-300"><i data-lucide="${icon}" class="w-3.5 h-3.5 ${iconColor}"></i>${item.name}</span>`
+              }
+            </td>
+            <td class="py-2 px-2 font-mono text-[11px] text-zinc-400">${item.perm}</td>
+            <td class="py-2 px-2 font-mono text-[11px] text-right text-zinc-500 tabular-nums">${item.size}</td>
+            <td class="py-2 pl-2 pr-4 font-mono text-[11px] text-right text-zinc-400 tabular-nums">${item.mtime}</td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.innerHTML = rows;
+      lucide.createIcons();
+    }
+
+    function toggleExplorerItem(fullPath, isChecked) {
+      if (isChecked) state.explorer.selectedItems.add(fullPath);
+      else state.explorer.selectedItems.delete(fullPath);
+      document.getElementById('explorer-selected-count').textContent = `已选 ${state.explorer.selectedItems.size} 项`;
+    }
+
+    function toggleExplorerSelectAll(isChecked) {
+      const cur = state.explorer.currentPath;
+      const items = state.mockFS[cur] || [];
+      items.forEach(item => {
+        const fullPath = cur === '/' ? `/${item.name}` : `${cur}/${item.name}`;
+        if (isChecked) state.explorer.selectedItems.add(fullPath);
+        else state.explorer.selectedItems.delete(fullPath);
+      });
+      renderExplorerContent();
+    }
+
+    function openRestoreModalFromExplorer() {
+      const selected = Array.from(state.explorer.selectedItems);
+      const includePath = selected.length > 0 ? selected.join(', ') : state.explorer.currentPath;
+      openRestoreModal(state.explorer.snapshotId, includePath);
+    }
+
+    // --- Restore Modal ---
+    function openRestoreModal(snapId, includePath) {
+      const snap = state.snapshots.find(s => s.id === snapId);
+      state.restoreContext = { snapshotId: snapId, repo: snap ? snap.repo : 'prod-s3-r2' };
+      document.getElementById('restore-snap-id').textContent = snapId;
+      document.getElementById('restore-include').value = includePath || '/';
+      updateRestoreCliPreview();
+
+      const modal = document.getElementById('restore-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      lucide.createIcons();
+    }
+
+    function updateRestoreCliPreview() {
+      const id = state.restoreContext.snapshotId;
+      const target = document.getElementById('restore-target').value.trim() || '/tmp/restic-restore';
+      const inc = document.getElementById('restore-include').value.trim();
+      const ovw = document.getElementById('restore-overwrite').value;
+      const dry = document.getElementById('restore-dryrun').checked;
+
+      let cmd = `restic restore ${id} --target "${target}" --overwrite ${ovw}`;
+      if (inc && inc !== '/') {
+        inc.split(',').map(s => s.trim()).filter(Boolean).forEach(p => {
+          cmd += ` --include "${p}"`;
+        });
+      }
+      if (dry) cmd += ' --dry-run';
+      document.getElementById('restore-cli-preview').textContent = cmd;
+    }
+
+    function executeRestore() {
+      closeModal('restore-modal');
+      closeExplorer();
+      runSimulatedJob('restore', `Restore ${state.restoreContext.snapshotId}`, state.restoreContext.repo);
+    }
+
+    function forgetSnapshot(snapId) {
+      state.snapshots = state.snapshots.filter(s => s.id !== snapId);
+      showToast(`快照 ${snapId} 已标记移除 (Forget)`, 'amber');
+      renderCurrentView();
+    }
+
+    // --- Repository Modal & Maintenance ---
+    function openRepoModal() {
+      const modal = document.getElementById('repo-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      document.getElementById('repo-test-result').classList.add('hidden');
+      renderRepoBackendFields();
+      lucide.createIcons();
+    }
+
+    function renderRepoBackendFields() {
+      const type = document.getElementById('new-repo-type').value;
+      const container = document.getElementById('repo-dynamic-fields');
+      if (type === 'S3') {
+        container.innerHTML = `
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">Endpoint & Bucket URI</label>
+            <input id="new-repo-uri" type="text" value="s3:https://s3.us-east-1.amazonaws.com/my-restic-bucket" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">Access Key ID</label>
+              <input type="text" value="AKIAIOSFODNN7EXAMPLE" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+            </div>
+            <div>
+              <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">Secret Access Key</label>
+              <input type="password" value="••••••••••••••••" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+            </div>
+          </div>
+        `;
+      } else if (type === 'SFTP') {
+        container.innerHTML = `
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">SFTP URI</label>
+            <input id="new-repo-uri" type="text" value="sftp:backup@192.168.10.50:/srv/restic" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+          </div>
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">SSH 私钥路径 (可选)</label>
+            <input type="text" value="~/.ssh/id_ed25519" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+          </div>
+        `;
+      } else if (type === 'REST') {
+        container.innerHTML = `
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">REST Server URL</label>
+            <input id="new-repo-uri" type="text" value="rest:https://user:pass@backup.internal:8000/repo" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+          </div>
+        `;
+      } else {
+        container.innerHTML = `
+          <div>
+            <label class="block font-medium text-zinc-700 dark:text-zinc-300 mb-1">本地目录路径</label>
+            <input id="new-repo-uri" type="text" value="/mnt/external-ssd/restic-repo" class="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 font-mono" />
+          </div>
+        `;
+      }
+    }
+
+    function testRepoConnection() {
+      const box = document.getElementById('repo-test-result');
+      box.className = 'px-2.5 py-1.5 rounded text-[11px] font-mono bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300';
+      box.textContent = '正在探测存储后端连通性...';
+      box.classList.remove('hidden');
+
+      setTimeout(() => {
+        box.className = 'px-2.5 py-1.5 rounded text-[11px] font-mono bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800';
+        box.textContent = '✓ 连接成功 (RTT 24ms) · 检测到有效 Restic Repository v2';
+      }, 500);
+    }
+
+    function saveNewRepo() {
+      const name = document.getElementById('new-repo-name').value.trim() || 'custom-repo-' + Math.floor(Math.random() * 99);
+      const type = document.getElementById('new-repo-type').value;
+      const uri = document.getElementById('new-repo-uri').value.trim();
+
+      state.repos.push({
+        id: name,
+        name,
+        label: `${name} (${type})`,
+        type,
+        uri,
+        encryption: 'AES-256 + Poly1305',
+        compression: 'auto (zstd)',
+        locked: false,
+        rawSizeGB: 0,
+        dedupSizeGB: 0,
+        dedupRatio: 0,
+        snapshotsCount: 0,
+        lastCheck: '刚刚初始化'
+      });
+
+      // Update sidebar dropdown
+      const sel = document.getElementById('repo-selector');
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = `${name} (${type})`;
+      sel.appendChild(opt);
+      sel.options[0].textContent = `全部仓库 (${state.repos.length})`;
+
+      closeModal('repo-modal');
+      showToast(`仓库 ${name} 已添加`, 'emerald');
+      renderCurrentView();
+    }
+
+    function unlockRepo(repoId) {
+      const repo = state.repos.find(r => r.id === repoId);
+      if (repo) {
+        repo.locked = false;
+        showToast(`已执行 restic unlock，仓库 ${repoId} 锁已清除`, 'emerald');
+        renderCurrentView();
+      }
+    }
+
+    // =========================================================================
+    // 5. UTILITIES (THEME, MODALS, TOAST, CLIPBOARD)
+    // =========================================================================
+    function closeModal(id) {
+      const m = document.getElementById(id);
+      m.classList.add('hidden');
+      m.classList.remove('flex');
+    }
+
+    function toggleTheme() {
+      const html = document.documentElement;
+      const isDark = html.classList.toggle('dark');
+      state.theme = isDark ? 'dark' : 'light';
+      const icon = document.getElementById('theme-icon');
+      icon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
+      lucide.createIcons();
+    }
+
+    function toggleMobileSidebar(show) {
+      const sb = document.getElementById('sidebar');
+      const bd = document.getElementById('mobile-backdrop');
+      if (show) {
+        sb.classList.remove('-translate-x-full');
+        bd.classList.remove('hidden');
+      } else {
+        sb.classList.add('-translate-x-full');
+        bd.classList.add('hidden');
+      }
+    }
+
+    function copyText(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('已复制到剪贴板', 'zinc');
+      } catch (e) {
+        showToast('复制失败', 'amber');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function showToast(message, tone = 'zinc') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const colors = {
+        emerald: 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-emerald-500/40',
+        amber: 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-amber-500/40',
+        zinc: 'bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-zinc-700'
+      };
+      el.className = `pointer-events-auto px-3 py-2 rounded-md border shadow-lg text-xs font-medium flex items-center gap-2 transition-all duration-200 ${colors[tone] || colors.zinc}`;
+      el.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${tone === 'emerald' ? 'bg-emerald-400' : tone === 'amber' ? 'bg-amber-400' : 'bg-zinc-400'}"></span><span>${message}</span>`;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 200);
+      }, 2600);
+    }
+
+    // =========================================================================
+    // 6. INITIALIZATION
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      renderSidebar();
+      renderCurrentView();
+    });
+  </script>
+</body>
+</html>
