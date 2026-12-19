@@ -97,6 +97,18 @@ public sealed partial class AppStore
         return true;
     }
 
+    /// <summary>Drops the queued (not yet started) jobs that match; the running job is not affected.</summary>
+    internal void RemoveQueued(Func<JobSpec, bool> match)
+    {
+        lock (_jobLock)
+        {
+            var keep = _queue.Where(q => !match(q.Spec)).ToArray();
+            _queue.Clear();
+            foreach (var q in keep) _queue.Enqueue(q);
+            QueueLength.Value = _queue.Count;
+        }
+    }
+
     /// <summary>True while a job on the repo runs or waits in the queue.</summary>
     internal bool HasJobFor(string repoId)
     {
@@ -183,6 +195,7 @@ public sealed partial class AppStore
     void Finish(JobSpec spec, JobRun run, JobStatus status)
     {
         UpdateTask(run.TaskId, t => t with { Status = status, Duration = Fmt.Duration(_now() - run.StartedAt) });
+        if (spec.PlanId is not null) RebuildPlans(); // the plan card shows its latest run
         SaveTaskHistory();
         _ = RefreshRepoAsync(spec.RepoId); // the job may have changed the repo; check results show in its card
         string head = $"{spec.Type} 任务 ({spec.PlanName})";

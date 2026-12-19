@@ -28,7 +28,7 @@ public static class StoreFactory
 {
     /// <summary>A started store over an in-memory config and a fake runner; <c>UiPost</c> is null so UI work runs inline.</summary>
     public static (AppStore Store, FakeResticRunner Runner, MemoryConfigStore Config, FakeScheduler Clock) Create(
-        AppConfig? config = null, IReadOnlyList<TaskRecord>? tasks = null)
+        AppConfig? config = null, IReadOnlyList<TaskRecord>? tasks = null, Func<DateTimeOffset>? now = null)
     {
         // A headless UI test that ran earlier on this xunit thread leaves its dispatcher bound to the thread, and a
         // State<T> created here would capture it and post (never apply) the writes that jobs make from pool threads.
@@ -36,7 +36,7 @@ public static class StoreFactory
         var configStore = new MemoryConfigStore(config, tasks);
         var runner = new FakeResticRunner();
         var clock = new FakeScheduler();
-        var store = new AppStore(configStore, runner) { Scheduler = clock.Schedule, ClipboardWriter = _ => { } };
+        var store = new AppStore(configStore, runner, now) { Scheduler = clock.Schedule, ClipboardWriter = _ => { } };
         store.Start();
         runner.Calls.Clear(); // Start refreshes every repo; tests see only the calls they trigger
         return (store, runner, configStore, clock);

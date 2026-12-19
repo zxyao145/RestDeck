@@ -24,10 +24,6 @@ public sealed record ActiveJob(
     string TaskId, string Type, string PlanName, string RepoId, int Progress, string CurrentFile, string Stats,
     bool Indeterminate = false, bool Stopping = false);
 
-public sealed record PlanDraft(
-    string? Id, string Name, string Repo, string Paths, string Excludes, string Tags, string Cron,
-    int KeepLast, int KeepDaily, int KeepWeekly, int KeepMonthly);
-
 public sealed record ExplorerState(string SnapshotId, string CurrentPath, IReadOnlyList<string> Selected);
 
 public sealed record RestoreDraft(string SnapshotId, string Repo, string Include, string Target, string Overwrite, bool DryRun);
@@ -170,12 +166,6 @@ public sealed partial class AppStore
         return fresh;
     }
 
-    void RebuildPlans() =>
-        Plans.Value = _config.Plans
-            .Select(p => new BackupPlan(p.Id, p.Name, p.Repo, p.Paths, p.Excludes, p.Cron, ResticCli.DescribeCron(p.Cron),
-                p.Retention, p.Tags, "never", "从未执行", "-"))
-            .ToArray();
-
     // ---------------------------------------------------------------- confirmation
 
     public void RequestConfirm(ConfirmRequest r) => Confirm.Value = r;
@@ -234,15 +224,6 @@ public sealed partial class AppStore
     public IReadOnlyList<TaskRecord> FilteredTasks() =>
         Tasks.Value.Where(t => MatchRepo(t.Repo, t.Id) && MatchQuery(t.SearchText)).ToArray();
 
-    Repository RepoOrFirst(string repoId)
-    {
-        var repos = Repos.Peek();
-        return repos.FirstOrDefault(r => r.Id == repoId) ?? repos[0];
-    }
-
-    /// <summary>"all" falls back to the production repo, like the design.</summary>
-    string TargetRepo => SelectedRepo.Peek() == "all" ? "prod-s3-r2" : SelectedRepo.Peek();
-
     // ---------------------------------------------------------------- toast & clipboard
 
     public void Toast(string message, ToastTone tone = ToastTone.Zinc) =>
@@ -269,17 +250,7 @@ public sealed partial class AppStore
         Toast("已复制到剪贴板");
     }
 
-    // ---------------------------------------------------------------- quick actions (the job engine is in AppStore.Jobs.cs)
-
-    public void TriggerQuickBackup()
-    {
-        string targetRepo = TargetRepo;
-        var plans = Plans.Peek();
-        var plan = plans.FirstOrDefault(p => p.Repo == targetRepo) ?? plans[0];
-        RunJob("backup", plan.Name, plan.Repo);
-    }
-
-    public void RunPolicyPrune() => RunJob("forget --prune", "Policy Prune", TargetRepo);
+    // ---------------------------------------------------------------- timers (the job engine is in AppStore.Jobs.cs, plans in AppStore.Plans.cs)
 
     void Schedule(TimeSpan delay, Action callback)
     {
@@ -309,65 +280,6 @@ public sealed partial class AppStore
             GlobalExcludesDraft.Value = null;
         });
         Toast($"全局排除规则已保存 ({ResticCli.ExcludeRules(lines).Count} 条)", ToastTone.Emerald);
-    }
-
-    // ---------------------------------------------------------------- plans
-
-    public void OpenPlanEditor(string? planId = null)
-    {
-        var p = planId is null ? null : Plans.Peek().FirstOrDefault(x => x.Id == planId);
-        PlanEditor.Value = p is null
-            ? new PlanDraft(null, "app-config-backup", "prod-s3-r2", "/etc/nginx\n/opt/app/config", "*.log\n*.tmp", "prod, config", "0 3 * * *", 5, 7, 4, 12)
-            : new PlanDraft(p.Id, p.Name, p.Repo, string.Join('\n', p.Paths), string.Join('\n', p.Excludes), string.Join(", ", p.Tags), p.Cron,
-                p.Retention.Last, p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly);
-    }
-
-    public void EditPlan(Func<PlanDraft, PlanDraft> change)
-    {
-        if (PlanEditor.Peek() is { } d) PlanEditor.Value = change(d);
-    }
-
-    public IReadOnlyList<string> PlanExcludeRules(PlanDraft d) =>
-        ResticCli.MergeExcludes(GlobalExcludes.Value, ResticCli.SplitLines(d.Excludes));
-
-    public string PlanPreview(PlanDraft d)
-    {
-        // Temporary: later tasks derive host, repo args and exclude file from real config.
-        string[] repoArgs = ["-r", RepoOrFirst(d.Repo).Uri];
-        string planId = d.Id ?? "new-plan";
-        var rules = PlanExcludeRules(d);
-        string? file = ResticCli.NeedsExcludeFile(rules)
-            ? ResticCli.ExpandHome($"~/.config/resticui/excludes/{ResticCli.PlanSlug(d.Name)}.exclude", ResticCli.Home)
-            : null;
-        var backup = ResticCli.Backup(repoArgs, "localhost", planId, ResticCli.SplitLines(d.Paths), rules, file, ResticCli.SplitCommas(d.Tags));
-        var forget = ResticCli.ForgetPlan(repoArgs, planId, new Retention(d.KeepLast, d.KeepDaily, d.KeepWeekly, d.KeepMonthly));
-        return ResticCli.PlanPreview(backup, forget, rules, file);
-    }
-
-    public void SavePlan()
-    {
-        if (PlanEditor.Peek() is not { } d) return;
-        var plan = new PlanConfig(
-            d.Id ?? "plan-" + _now().ToUnixTimeMilliseconds(),
-            d.Name.Trim() is { Length: > 0 } n ? n : "unnamed-plan",
-            d.Repo,
-            ResticCli.SplitLines(d.Paths),
-            ResticCli.SplitLines(d.Excludes),
-            d.Cron.Trim() is { Length: > 0 } c ? c : "0 2 * * *",
-            new Retention(d.KeepLast, d.KeepDaily, d.KeepWeekly, d.KeepMonthly),
-            ResticCli.SplitCommas(d.Tags));
-
-        Reactive.Batch(() =>
-        {
-            UpdateConfig(cfg => cfg with
-            {
-                Plans = d.Id is not null && cfg.Plans.Any(p => p.Id == d.Id)
-                    ? cfg.Plans.Select(p => p.Id == d.Id ? plan : p).ToArray()
-                    : [.. cfg.Plans, plan],
-            });
-            PlanEditor.Value = null;
-        });
-        Toast($"备份计划 {plan.Name} 已保存", ToastTone.Emerald);
     }
 
     // ---------------------------------------------------------------- snapshot explorer

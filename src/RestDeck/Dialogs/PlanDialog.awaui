@@ -4,7 +4,7 @@
         @if (Store.PlanEditor.Value is { } d)
         {
             <DialogHeader>
-                <DialogTitle Class="text-base">@(d.Id is null ? "新建备份计划" : "编辑备份计划: " + d.Name)</DialogTitle>
+                <DialogTitle Class="text-base">@(d.IsNew ? "新建备份计划" : "编辑备份计划: " + d.Name)</DialogTitle>
             </DialogHeader>
 
             <div class="-mx-1 flex min-h-0 flex-col gap-3.5 overflow-y-auto px-1">
@@ -54,6 +54,11 @@
 
                 <CodeBlock Code="@Store.PlanPreview(d)" FileName="等效 Restic CLI 命令预览" ShowLineNumbers="false" OnCopy="Store.CopyText" Class="shrink-0" />
             </div>
+
+            @if (d.Error is not null)
+            {
+                <Alert Tone="AlertTone.Danger" Description="@d.Error" />
+            }
 
             <DialogFooter>
                 <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Close())">取消</Button>

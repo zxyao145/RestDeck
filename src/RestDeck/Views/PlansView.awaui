@@ -15,7 +15,7 @@
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="flex min-w-0 flex-col gap-1.5">
                         <div class="flex flex-wrap items-center gap-2">
-                            <div class="size-2 rounded-full bg-success"></div>
+                            <div class="@DotClass(p.Status)"></div>
                             <text class="font-mono text-[13px] font-semibold">@p.Name</text>
                             <Badge Variant="BadgeVariant.Outline" Class="@Ui.BadgeMono">@("→ " + p.Repo)</Badge>
                             <Badge Class="@Ui.BadgeMono" title="Cron 调度">
@@ -28,6 +28,8 @@
                             <text class="font-mono"><span class="text-muted">源路径:</span> @string.Join(", ", p.Paths)</text>
                             <text class="font-mono"><span class="text-muted">排除:</span> @ExcludeSummary(p.Excludes)</text>
                         </div>
+
+                        <text class="text-xs text-secondary"><span class="text-muted">上次:</span> @p.LastRun · <span class="text-muted">下次:</span> @p.NextRun</text>
 
                         <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
                             <text class="mr-1 text-[11px] text-muted">保留策略:</text>
@@ -44,11 +46,12 @@
                     </div>
 
                     <div class="flex shrink-0 items-center gap-1.5">
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RunJob(BackupType, p.Name, p.Repo))">
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RunPlan(p.Id))">
                             <Icon Document="@AppIcons.Play" Class="size-3" />
                             <text>立即执行</text>
                         </Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenPlanEditor(p.Id))">编辑策略 / CLI</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.DeletePlan(p.Id))">删除</Button>
                     </div>
                 </div>
             </Card>
@@ -59,7 +62,19 @@
 @code {
     public AppStore Store { get; set; } = null!;
 
-    const string BackupType = "backup";
+    // Whole literals so the Tailwind scanner sees every class.
+    const string DotOk = "size-2 rounded-full bg-success";
+    const string DotWarning = "size-2 rounded-full bg-warning";
+    const string DotFailed = "size-2 rounded-full bg-danger";
+    const string DotNever = "size-2 rounded-full bg-muted";
+
+    static string DotClass(string status) => status switch
+    {
+        "ok" => DotOk,
+        "warning" => DotWarning,
+        "failed" => DotFailed,
+        _ => DotNever,
+    };
 
     /// <summary>The plan's own rules, shortened when long, plus a note when global rules also apply.</summary>
     string ExcludeSummary(IReadOnlyList<string> lines)

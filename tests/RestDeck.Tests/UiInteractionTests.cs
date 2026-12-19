@@ -107,8 +107,8 @@ public sealed class UiInteractionTests : IDisposable
     public void Backup_now_runs_a_job_to_completion()
     {
         int tasks = _store.Tasks.Value.Count;
-        Click(1298, 22);  // "立即备份"
-        Assert.Equal(tasks + 1, _store.Tasks.Value.Count);
+        Click(1298, 22);  // "立即备份": with "all" selected, every plan runs, the first now and the rest queued behind it
+        Assert.True(_store.Tasks.Value.Count > tasks);
 
         // DemoResticRunner finishes at once; the job's UI updates land on the following frames.
         for (int i = 0; i < 40 && _store.ActiveJob.Value is not null; i++)
@@ -117,7 +117,10 @@ public sealed class UiInteractionTests : IDisposable
             _platform.RunFrame();
         }
         Assert.Null(_store.ActiveJob.Value);
-        Assert.Equal(Models.JobStatus.Success, _store.Tasks.Value[0].Status);
+        Assert.Equal(0, _store.QueueLength.Value);
+        var runs = _store.Tasks.Value.Take(_store.Tasks.Value.Count - tasks).ToArray();
+        Assert.Equal(MockData.Config().Plans.Select(p => p.Id).Reverse(), runs.Select(t => t.PlanId)); // newest first
+        Assert.All(runs, t => Assert.Equal(Models.JobStatus.Success, t.Status));
     }
 
     [Fact]

@@ -3,7 +3,8 @@
 <div class="mx-auto flex max-w-[1400px] flex-col gap-3">
     <div class="flex flex-wrap items-center justify-between gap-2">
         <text class="text-xs text-secondary">共 <span class="font-mono font-semibold text-foreground">@snaps.Count</span> 个快照 · 点击「浏览文件」可按目录树勾选单文件恢复</text>
-        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RunPolicyPrune())">
+        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!Store.CanRunPolicyPrune)"
+                title="@(Store.CanRunPolicyPrune ? null : PruneNeedsRepo)" OnClick="@(_ => Store.RunPolicyPrune())">
             <Icon Document="@AppIcons.Scissors" Class="size-3.5" />
             <text>执行保留策略清理 (Prune)</text>
         </Button>
@@ -16,6 +17,7 @@
     public AppStore Store { get; set; } = null!;
 
     const string RootPath = "/";
+    const string PruneNeedsRepo = "请先在左侧选择一个仓库";
 
     static readonly TableColumn[] Columns =
     [

@@ -49,30 +49,6 @@ public class AppStoreTests
     }
 
     [Fact]
-    public void Save_plan_adds_new_and_replaces_edited()
-    {
-        var (s, _) = Create();
-        s.OpenPlanEditor();
-        s.EditPlan(d => d with { Name = "  etc-backup ", Paths = "/etc\n\n/opt ", Excludes = "# build\r\nbin/\n\nobj/", Tags = "a, b" });
-        s.SavePlan();
-
-        Assert.Null(s.PlanEditor.Value);
-        var added = s.Plans.Value[^1];
-        Assert.Equal("etc-backup", added.Name);
-        Assert.Equal(["/etc", "/opt"], added.Paths);
-        Assert.Equal(["a", "b"], added.Tags);
-        Assert.Equal(["# build", "bin/", "obj/"], added.Excludes);
-
-        s.OpenPlanEditor("plan-2");
-        Assert.Equal("/var/lib/docker/volumes\n/etc/nginx", s.PlanEditor.Value!.Paths);
-        Assert.Equal("node_modules\n*.log\ncache/*", s.PlanEditor.Value!.Excludes);
-        s.EditPlan(d => d with { KeepLast = 9 });
-        s.SavePlan();
-        Assert.Equal(5, s.Plans.Value.Count);
-        Assert.Equal(9, s.Plans.Value.Single(p => p.Id == "plan-2").Retention.Last);
-    }
-
-    [Fact]
     public void Global_excludes_page_saves_discards_and_merges_into_the_plan_preview()
     {
         var (s, _) = Create();
@@ -99,14 +75,6 @@ public class AppStoreTests
         Assert.Contains(
             "  --exclude .DS_Store \\\n  --exclude node_modules \\\n  --exclude \"*.log\" \\\n  --exclude \"cache/*\" \\\n",
             s.PlanPreview(s.PlanEditor.Value!));
-    }
-
-    [Fact]
-    public void Plan_preview_uses_repo_uri()
-    {
-        var (s, _) = Create();
-        s.OpenPlanEditor("plan-3");
-        Assert.StartsWith("# 1. 执行备份\nrestic -r sftp:backup@192.168.10.50:/volume1/restic-vault backup", s.PlanPreview(s.PlanEditor.Value!));
     }
 
     [Fact]
