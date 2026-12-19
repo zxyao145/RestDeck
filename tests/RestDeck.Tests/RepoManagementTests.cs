@@ -1,0 +1,297 @@
+using RestDeck.Models;
+using RestDeck.Services;
+
+namespace RestDeck.Tests;
+
+public class RepoManagementTests
+{
+    static readonly RepoConfig R1 = new("r1", "Local", "/tmp/r1", "pw");
+    const string Version2 = """{"version":2}""";
+
+    static PlanConfig Plan(string name, string repo) => new("p-id", name, repo, ["/etc"], [], "0 3 * * *", new Retention(1, 1, 1, 1), []);
+
+    static (AppStore Store, FakeResticRunner Runner, MemoryConfigStore Config) Create(params PlanConfig[] plans)
+    {
+        var (store, runner, config, _) = StoreFactory.Create(new AppConfig("host-a", null, [R1], plans, []));
+        return (store, runner, config);
+    }
+
+    static string Sub(ResticCall c) => string.Join(' ', c.Args.Skip(2));
+    static IEnumerable<string?> Toasts(AppStore s) => s.Toasts.Peek().Select(t => t.Title);
+
+    /// <summary>Opens the editor on a new Local repo with a complete draft.</summary>
+    static void Fill(AppStore s, RepoEditorMode mode, string name = "usb", string uri = "/Volumes/usb/restic", string pw = "secret-pw")
+    {
+        s.OpenRepoEditor();
+        s.SetRepoType("Local");
+        s.SetRepoMode(mode);
+        s.EditRepo(d => d with { Name = name, Uri = uri, Password = pw });
+    }
+
+    [Fact]
+    public void Open_editor_defaults_to_connect_s3_and_set_type_clears_uri()
+    {
+        var (s, _, _) = Create();
+        s.OpenRepoEditor();
+        var d = s.RepoEditor.Value!;
+        Assert.Equal((RepoEditorMode.Connect, "S3", "", "", RepoTestState.None), (d.Mode, d.Type, d.Name, d.Uri, d.Test));
+        s.EditRepo(x => x with { Uri = "s3:https://x/y" });
+        s.SetRepoType("SFTP");
+        Assert.Equal("", s.RepoEditor.Value!.Uri);
+        Assert.Equal("sftp:user@host:/path", AppStore.UriPlaceholder("SFTP"));
+        Assert.Equal("/Volumes/<disk>/restic", AppStore.UriPlaceholder("Local"));
+        Assert.Equal("rest:https://host:8000/repo", AppStore.UriPlaceholder("REST"));
+        Assert.Equal("s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket>", AppStore.UriPlaceholder("S3"));
+    }
+
+    [Theory]
+    [InlineData(RepoEditorMode.Create, 10, "仓库不存在，可以新建", RepoTestState.Missing)]
+    [InlineData(RepoEditorMode.Connect, 10, "仓库不存在：请检查地址是否填写正确", RepoTestState.Missing)]
+    [InlineData(RepoEditorMode.Connect, 12, "密码错误", RepoTestState.WrongPassword)]
+    public async Task Test_connection_maps_exit_codes(RepoEditorMode mode, int exit, string message, RepoTestState state)
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(exit);
+        Fill(s, mode);
+
+        await s.TestRepoConnection();
+
+        var d = s.RepoEditor.Value!;
+        Assert.Equal((state, message, false), (d.Test, d.Message, d.Busy));
+        Assert.Equal(["cat", "config", "--json", "--no-lock"], runner.Calls.Single().Call.Args.Skip(2));
+    }
+
+    [Fact]
+    public async Task Test_connection_ok_and_failed()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(0, Version2);
+        Fill(s, RepoEditorMode.Connect);
+        await s.TestRepoConnection();
+        Assert.Equal((RepoTestState.Ok, "连接成功：仓库版本 2"), (s.RepoEditor.Value!.Test, s.RepoEditor.Value.Message));
+
+        runner.Respond = _ => new FakeReply(1, "", "Fatal: x\n");
+        await s.TestRepoConnection();
+        Assert.Equal((RepoTestState.Failed, "Fatal: x"), (s.RepoEditor.Value!.Test, s.RepoEditor.Value.Message));
+
+        runner.Respond = _ => new FakeReply(0, "not json");
+        await s.TestRepoConnection();
+        Assert.Equal(RepoTestState.Failed, s.RepoEditor.Value!.Test);
+    }
+
+    [Fact]
+    public async Task Test_and_save_do_nothing_when_restic_is_missing()
+    {
+        var (s, runner, config) = Create();
+        runner.IsAvailable = false;
+        Fill(s, RepoEditorMode.Connect);
+
+        await s.TestRepoConnection();
+        await s.SaveRepo();
+
+        Assert.Empty(runner.Calls);
+        Assert.Equal(2, Toasts(s).Count(t => t == AppStore.ResticMissingMessage));
+        Assert.Single(config.Config.Repos);
+        Assert.False(s.RepoEditor.Value!.Busy);
+    }
+
+    [Fact]
+    public async Task Save_validates_before_calling_restic()
+    {
+        var (s, runner, _) = Create();
+        Fill(s, RepoEditorMode.Connect, name: " ");
+        await s.SaveRepo();
+        Assert.Equal("请填写仓库名称", s.RepoEditor.Value!.Message);
+
+        s.EditRepo(d => d with { Name = "r1" });
+        await s.SaveRepo();
+        Assert.Equal("仓库名称已存在", s.RepoEditor.Value!.Message);
+
+        s.EditRepo(d => d with { Name = "usb", Uri = "  " });
+        await s.SaveRepo();
+        Assert.Equal("请填写仓库地址", s.RepoEditor.Value!.Message);
+
+        s.EditRepo(d => d with { Uri = "/x", Password = "" });
+        await s.SaveRepo();
+        Assert.Equal("请填写仓库密码", s.RepoEditor.Value!.Message);
+
+        Assert.Empty(runner.Calls);
+        Assert.False(s.RepoEditor.Value.Busy);
+    }
+
+    [Fact]
+    public async Task Connect_saves_only_after_cat_config_succeeds()
+    {
+        var (s, runner, config) = Create();
+        runner.Respond = _ => new FakeReply(12);
+        Fill(s, RepoEditorMode.Connect, name: " usb ", uri: " /Volumes/usb/restic ");
+        await s.SaveRepo();
+
+        Assert.Equal("密码错误", s.RepoEditor.Value!.Message);
+        Assert.False(s.RepoEditor.Value.Busy);
+        Assert.Single(config.Config.Repos);
+
+        runner.Respond = _ => new FakeReply(0, Version2);
+        await s.SaveRepo();
+
+        Assert.Null(s.RepoEditor.Value);
+        Assert.Equal(new RepoConfig("usb", "Local", "/Volumes/usb/restic", "secret-pw"), config.Config.Repos[^1]);
+        Assert.Contains("仓库 usb 已添加", Toasts(s));
+        Assert.DoesNotContain(Toasts(s), t => t!.Contains("secret-pw"));
+        Assert.Contains(s.Repos.Value, r => r.Id == "usb");
+    }
+
+    [Fact]
+    public async Task Connect_keeps_s3_keys_and_drops_unrelated_fields()
+    {
+        var (s, runner, config) = Create();
+        runner.Respond = _ => new FakeReply(0, Version2);
+        s.OpenRepoEditor();
+        s.EditRepo(d => d with
+        {
+            Name = "r2", Uri = "s3:https://a.r2.cloudflarestorage.com/b", Password = "pw", AccessKeyId = "AK", SecretAccessKey = "SK", SshKeyPath = "/key",
+        });
+        await s.SaveRepo();
+        Assert.Equal(new RepoConfig("r2", "S3", "s3:https://a.r2.cloudflarestorage.com/b", "pw", "AK", "SK", ""), config.Config.Repos[^1]);
+    }
+
+    [Fact]
+    public async Task Create_runs_init_and_saves()
+    {
+        var (s, runner, config) = Create();
+        Fill(s, RepoEditorMode.Create);
+
+        await s.SaveRepo();
+
+        Assert.Contains(runner.Calls, c => c.Call.Args.Contains("init"));
+        Assert.Null(s.RepoEditor.Value);
+        Assert.Equal("usb", config.Config.Repos[^1].Id);
+        Assert.Contains("仓库 usb 已初始化并添加", Toasts(s));
+    }
+
+    [Fact]
+    public async Task Create_shows_first_stderr_line_and_does_not_save_when_init_fails()
+    {
+        var (s, runner, config) = Create();
+        runner.Respond = c => c.Args.Contains("init") ? new FakeReply(1, "", "\nFatal: create repository failed\nmore\n") : new FakeReply();
+        Fill(s, RepoEditorMode.Create);
+
+        await s.SaveRepo();
+
+        var d = s.RepoEditor.Value!;
+        Assert.Equal(("Fatal: create repository failed", RepoTestState.Failed, false), (d.Message, d.Test, d.Busy));
+        Assert.Single(config.Config.Repos);
+    }
+
+    [Fact]
+    public async Task Edit_keeps_name_and_updates_secrets_with_one_refresh()
+    {
+        var (s, runner, config) = Create();
+        runner.Respond = _ => new FakeReply(0, Version2);
+        s.OpenRepoEditor("r1");
+        var d = s.RepoEditor.Value!;
+        Assert.Equal((RepoEditorMode.Edit, "r1", "Local", "/tmp/r1", "pw"), (d.Mode, d.Name, d.Type, d.Uri, d.Password));
+
+        s.EditRepo(x => x with { Password = "new-pw" });
+        await s.SaveRepo();
+
+        Assert.Null(s.RepoEditor.Value);
+        var saved = Assert.Single(config.Config.Repos);
+        Assert.Equal(new RepoConfig("r1", "Local", "/tmp/r1", "new-pw"), saved);
+        Assert.Contains("仓库 r1 已更新", Toasts(s));
+        // one verify call, plus exactly one refresh (cat config --no-lock, snapshots, stats, list locks)
+        Assert.Equal(1, runner.Calls.Count(c => Sub(c.Call).StartsWith("snapshots")));
+        Assert.Equal("new-pw", runner.Calls.Last().Repo.Password);
+    }
+
+    [Fact]
+    public async Task Edit_with_changed_uri_refreshes_once()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(0, Version2);
+        s.OpenRepoEditor("r1");
+        s.EditRepo(x => x with { Uri = "/tmp/elsewhere" });
+        await s.SaveRepo();
+        Assert.Equal(1, runner.Calls.Count(c => Sub(c.Call).StartsWith("snapshots")));
+    }
+
+    [Fact]
+    public async Task Closing_the_dialog_during_a_test_is_safe()
+    {
+        var (s, runner, config) = Create();
+        runner.Hold = false;
+        var gate = runner.HoldUri("/Volumes/usb/restic");
+        runner.Respond = _ => new FakeReply(0, Version2);
+        Fill(s, RepoEditorMode.Connect);
+
+        var test = s.TestRepoConnection();
+        Assert.True(s.RepoEditor.Value!.Busy);
+        s.RepoEditor.Value = null;
+        gate.Release();
+        await test;
+        Assert.Null(s.RepoEditor.Value);
+
+        Fill(s, RepoEditorMode.Connect);
+        var gate2 = runner.HoldUri("/Volumes/usb/restic");
+        var save = s.SaveRepo();
+        s.RepoEditor.Value = null;
+        gate2.Release();
+        await save;
+        Assert.Null(s.RepoEditor.Value);
+        Assert.Single(config.Config.Repos);
+    }
+
+    [Fact]
+    public async Task Remove_is_blocked_by_plans_and_jobs()
+    {
+        var (s, runner, config) = Create(Plan("p-name", "r1"));
+        s.RemoveRepo("r1");
+        Assert.Contains("仓库 r1 仍被计划 p-name 使用，请先删除这些计划", Toasts(s));
+        Assert.Null(s.Confirm.Value);
+
+        var (s2, runner2, _) = Create();
+        runner2.Hold = true;
+        Assert.True(s2.CheckRepo("r1"));
+        s2.RemoveRepo("r1");
+        Assert.Contains("仓库 r1 有任务正在执行或排队，请稍后再试", Toasts(s2));
+        Assert.Null(s2.Confirm.Value);
+        runner2.Release();
+        await s2.WhenIdle();
+        Assert.Single(config.Config.Repos);
+    }
+
+    [Fact]
+    public void Remove_after_confirm_drops_config_and_snapshots_only()
+    {
+        var (s, runner, config) = Create();
+        s.Snapshots.Value = [new Snapshot("a1", "r1", "2026-12-18 02:00", "h", [], [], "0 B")];
+        s.SelectedRepo.Value = "r1";
+
+        s.RemoveRepo("r1");
+        Assert.Contains("仓库中的快照和数据不会被删除", s.Confirm.Value!.Message);
+        s.AcceptConfirm();
+
+        Assert.Empty(config.Config.Repos);
+        Assert.Empty(s.Repos.Value);
+        Assert.DoesNotContain(s.Snapshots.Value, x => x.Repo == "r1");
+        Assert.Equal("all", s.SelectedRepo.Value);
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task Check_prune_unlock_args()
+    {
+        var (s, runner, _) = Create();
+        Assert.True(s.CheckRepo("r1"));
+        await s.WhenIdle();
+        Assert.True(s.PruneRepo("r1"));
+        await s.WhenIdle();
+        Assert.True(s.UnlockRepo("r1"));
+        await s.WhenIdle();
+
+        var jobs = runner.Calls.Where(c => !c.Call.Args.Contains("--no-lock")).Select(c => c.Call.Args.Skip(2).ToArray()).ToArray();
+        Assert.Equal(["check", "--read-data-subset=5%"], jobs[0]);
+        Assert.Equal(["prune"], jobs[1]);
+        Assert.Equal(["unlock"], jobs[2]);
+    }
+}

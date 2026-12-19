@@ -1,7 +1,7 @@
 @* VIEW 4: Repositories — backend cards with lock state, dedup stats, check / prune / unlock. *@
 <div class="mx-auto flex max-w-[1400px] flex-col gap-3">
     <div class="flex items-center justify-between">
-        <text class="text-xs text-secondary">管理 S3 / R2、SFTP、REST Server 与本地存储仓库，支持一键校验与解锁</text>
+        <text class="text-xs text-secondary">管理 Cloudflare R2、Backblaze B2 (S3)、本地硬盘等仓库，支持校验、清理与解锁</text>
         <Button Size="ControlSize.Small" OnClick="@(_ => Store.OpenRepoEditor())">
             <Icon Document="@LucideIcons.Plus" Class="size-3.5" />
             <text>添加仓库</text>
@@ -74,8 +74,10 @@
                 <div class="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
                     <text class="text-xs text-muted tabular-nums">@r.SnapshotsCount 个快照</text>
                     <div class="flex items-center gap-1.5">
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RunJob(CheckType, CheckName, r.Id))">Check 校验</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RunJob(PruneType, PruneName, r.Id))">Prune 清理</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenRepoEditor(r.Id))">编辑</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RemoveRepo(r.Id))">移除</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.CheckRepo(r.Id))">Check 校验</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.PruneRepo(r.Id))">Prune 清理</Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="@(r.Locked ? UnlockWarn : null)" OnClick="@(_ => Store.UnlockRepo(r.Id))">Unlock 解锁</Button>
                     </div>
                 </div>
@@ -87,9 +89,5 @@
 @code {
     public AppStore Store { get; set; } = null!;
 
-    const string CheckType = "check";
-    const string CheckName = "Repository Check";
-    const string PruneType = "prune";
-    const string PruneName = "Repository Prune";
     const string UnlockWarn = "border-warning/50 text-warning";
 }

@@ -157,30 +157,6 @@ public class AppStoreTests
     }
 
     [Fact]
-    public void Repo_lifecycle()
-    {
-        var (s, clock) = Create();
-        s.OpenRepoEditor();
-        s.SetRepoType("SFTP");
-        Assert.Equal("sftp:backup@192.168.10.50:/srv/restic", s.RepoEditor.Value!.Uri);
-
-        s.TestRepoConnection();
-        Assert.Equal(RepoTestState.Testing, s.RepoEditor.Value!.Test);
-        clock.RunAll();
-        Assert.Equal(RepoTestState.Ok, s.RepoEditor.Value!.Test);
-
-        s.EditRepo(d => d with { Name = "b2-offsite" });
-        s.SaveNewRepo();
-        Assert.Null(s.RepoEditor.Value);
-        Assert.Equal(("b2-offsite", "SFTP"), (s.Repos.Value[^1].Id, s.Repos.Value[^1].Type));
-
-        s.Repos.Value = s.Repos.Value.Select(r => r.Id == "local-nvme-archive" ? r with { Locked = true } : r).ToArray();
-        s.UnlockRepo("local-nvme-archive");
-        Assert.False(s.Repos.Value.Single(r => r.Id == "local-nvme-archive").Locked);
-        Assert.Contains("已执行 restic unlock，仓库 local-nvme-archive 锁已清除", ToastTitles(s));
-    }
-
-    [Fact]
     public void Forget_snapshot_removes_it()
     {
         var (s, _) = CreateWithSnapshots();

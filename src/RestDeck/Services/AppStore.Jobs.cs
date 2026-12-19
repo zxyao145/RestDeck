@@ -94,6 +94,12 @@ public sealed partial class AppStore
         return true;
     }
 
+    /// <summary>True while a job on the repo runs or waits in the queue.</summary>
+    internal bool HasJobFor(string repoId)
+    {
+        lock (_jobLock) return _active?.RepoId == repoId || _queue.Any(q => q.Spec.RepoId == repoId);
+    }
+
     /// <summary>Asks restic to stop (SIGINT) and shows "正在停止..." until it exits. Queued jobs still run afterwards.</summary>
     public void StopActiveJob()
     {
@@ -244,6 +250,7 @@ internal sealed class JobRun
     }
 
     internal string TaskId { get; }
+    internal string RepoId => _repoId;
     internal DateTimeOffset StartedAt { get; }
 
     /// <summary>Cancelled when the user stops the job; restic calls made through <see cref="Restic"/> get SIGINT.</summary>

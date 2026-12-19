@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +8,19 @@ using AwAUI.UI;
 using RestDeck.Models;
 
 namespace RestDeck.Services;
+
+/// <summary>What the add/edit repository dialog is doing: connect to an existing repo, create one with <c>restic init</c>, or edit a saved one.</summary>
+public enum RepoEditorMode { Connect, Create, Edit }
+
+public enum RepoTestState { None, Testing, Ok, Missing, WrongPassword, Failed }
+
+/// <summary>
+/// The dialog's form. <see cref="Message"/> is the last test or save outcome (or a validation error when <see cref="Test"/> is None);
+/// <see cref="Busy"/> is set while restic runs.
+/// </summary>
+public sealed record RepoDraft(
+    RepoEditorMode Mode, string Name, string Type, string Uri, string AccessKeyId, string SecretAccessKey, string SshKeyPath, string Password,
+    RepoTestState Test, string? Message = null, bool Busy = false);
 
 /// <summary>What one refresh learned about a repo: either an <see cref="Error"/> or the loaded data.</summary>
 internal sealed record RepoLoad(string? Error, IReadOnlyList<Snapshot> Snapshots, RepoStats? Stats, int Version, bool Locked);
@@ -142,4 +156,204 @@ public sealed partial class AppStore
         try { return $"{Fmt.Relative(Fmt.ParseLocalTime(check.Time), _now())} · {outcome}"; }
         catch (FormatException) { return outcome; }
     }
+
+    // ---------------------------------------------------------------- repository management
+
+    public const string S3UriHint =
+        "R2: s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket> · B2: s3:https://s3.<region>.backblazeb2.com/<bucket>";
+
+    // Bumped on every open: a test or save that finishes after the dialog was closed (or reopened) must not touch it.
+    int _repoEditorSession;
+
+    public static string UriPlaceholder(string type) => type switch
+    {
+        "SFTP" => "sftp:user@host:/path",
+        "REST" => "rest:https://host:8000/repo",
+        "Local" => "/Volumes/<disk>/restic",
+        _ => "s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket>",
+    };
+
+    /// <summary>Opens the dialog to connect an existing repo (S3 by default).</summary>
+    public void OpenRepoEditor()
+    {
+        _repoEditorSession++;
+        RepoEditor.Value = new RepoDraft(RepoEditorMode.Connect, "", "S3", "", "", "", "", "", RepoTestState.None);
+    }
+
+    /// <summary>Opens the dialog to edit a saved repo; its name (the id) is fixed.</summary>
+    public void OpenRepoEditor(string repoId)
+    {
+        if (_config.Repos.FirstOrDefault(r => r.Id == repoId) is not { } r) return;
+        _repoEditorSession++;
+        RepoEditor.Value = new RepoDraft(RepoEditorMode.Edit, r.Id, r.Type, r.Uri, r.AccessKeyId, r.SecretAccessKey, r.SshKeyPath, r.Password, RepoTestState.None);
+    }
+
+    public void EditRepo(Func<RepoDraft, RepoDraft> change)
+    {
+        if (RepoEditor.Peek() is { } d) RepoEditor.Value = change(d);
+    }
+
+    public void SetRepoMode(RepoEditorMode mode) =>
+        EditRepo(d => d.Mode == RepoEditorMode.Edit ? d : d with { Mode = mode, Test = RepoTestState.None, Message = null });
+
+    public void SetRepoType(string type) => EditRepo(d => d with { Type = type, Uri = "", Test = RepoTestState.None, Message = null });
+
+    static RepoConfig ToConfig(RepoDraft d) => new(d.Name.Trim(), d.Type, d.Uri.Trim(), d.Password,
+        d.Type == "S3" ? d.AccessKeyId : "", d.Type == "S3" ? d.SecretAccessKey : "", d.Type == "SFTP" ? d.SshKeyPath : "");
+
+    /// <summary>Runs <c>cat config</c> on the draft's repo (not a job) and says what it found; the message never contains secrets.</summary>
+    async Task<(RepoTestState State, string Message)> Probe(RepoDraft d)
+    {
+        var repo = ToConfig(d);
+        var result = await _runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "cat", "config", "--json", "--no-lock"), repo).ConfigureAwait(false);
+        switch (result.ExitCode)
+        {
+            case ResticExit.Ok:
+                try { return (RepoTestState.Ok, $"连接成功：仓库版本 {ResticJson.ParseConfigVersion(result.Stdout)}"); }
+                catch (Exception) { return (RepoTestState.Failed, UnparseableMessage); }
+            case ResticExit.RepoMissing:
+                return (RepoTestState.Missing, d.Mode == RepoEditorMode.Create ? "仓库不存在，可以新建" : "仓库不存在：请检查地址是否填写正确");
+            case ResticExit.WrongPassword:
+                return (RepoTestState.WrongPassword, "密码错误");
+            default:
+                return (RepoTestState.Failed, FirstLine(result));
+        }
+    }
+
+    static string FirstLine(ResticResult r) =>
+        r.Stderr.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? $"restic 退出码 {r.ExitCode}";
+
+    /// <summary>Writes into the open dialog, unless it was closed or reopened since <paramref name="session"/>.</summary>
+    void EditRepoIfOpen(int session, Func<RepoDraft, RepoDraft> change) =>
+        Ui(() =>
+        {
+            if (session == _repoEditorSession) EditRepo(change);
+        });
+
+    /// <summary>Checks the draft's repo with <c>cat config</c> and shows the outcome in the dialog.</summary>
+    public async Task TestRepoConnection()
+    {
+        if (RepoEditor.Peek() is not { Busy: false } d) return;
+        if (!_runner.IsAvailable) { Toast(ResticMissingMessage, ToastTone.Amber); return; }
+        int session = _repoEditorSession;
+        EditRepo(x => x with { Busy = true, Test = RepoTestState.Testing, Message = null });
+        (RepoTestState State, string Message) outcome;
+        try { outcome = await Probe(d).ConfigureAwait(false); }
+        catch (Exception e) { outcome = (RepoTestState.Failed, e.Message); }
+        EditRepoIfOpen(session, x => x with { Busy = false, Test = outcome.State, Message = outcome.Message });
+    }
+
+    string? Validate(RepoDraft d)
+    {
+        string name = d.Name.Trim();
+        if (name.Length == 0) return "请填写仓库名称";
+        if (d.Mode != RepoEditorMode.Edit && _config.Repos.Any(r => r.Id == name)) return "仓库名称已存在";
+        if (d.Uri.Trim().Length == 0) return "请填写仓库地址";
+        if (d.Password.Length == 0) return "请填写仓库密码";
+        return null;
+    }
+
+    /// <summary>
+    /// Connect and Edit save once <c>cat config</c> succeeds; Create runs <c>restic init</c> and saves once it succeeds.
+    /// A failure stays in the dialog as its <see cref="RepoDraft.Message"/>.
+    /// </summary>
+    public async Task SaveRepo()
+    {
+        if (RepoEditor.Peek() is not { Busy: false } d) return;
+        if (!_runner.IsAvailable) { Toast(ResticMissingMessage, ToastTone.Amber); return; }
+        if (Validate(d) is { } error)
+        {
+            EditRepo(x => x with { Test = RepoTestState.None, Message = error });
+            return;
+        }
+
+        int session = _repoEditorSession;
+        var repo = ToConfig(d);
+        EditRepo(x => x with { Busy = true, Test = RepoTestState.Testing, Message = null });
+        (bool Saved, RepoTestState State, string? Message) outcome;
+        try
+        {
+            if (d.Mode == RepoEditorMode.Create)
+            {
+                var init = await _runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "init"), repo).ConfigureAwait(false);
+                outcome = init.ExitCode == ResticExit.Ok ? (true, RepoTestState.Ok, null) : (false, RepoTestState.Failed, FirstLine(init));
+            }
+            else
+            {
+                var (state, message) = await Probe(d).ConfigureAwait(false);
+                outcome = (state == RepoTestState.Ok, state, message);
+            }
+        }
+        catch (Exception e) { outcome = (false, RepoTestState.Failed, e.Message); }
+
+        Ui(() => FinishSave(session, d.Mode, repo, outcome.Saved, outcome.State, outcome.Message));
+    }
+
+    void FinishSave(int session, RepoEditorMode mode, RepoConfig repo, bool saved, RepoTestState state, string? message)
+    {
+        bool open = session == _repoEditorSession && RepoEditor.Peek() is not null;
+        if (!saved)
+        {
+            if (open) EditRepo(x => x with { Busy = false, Test = state, Message = message });
+            return;
+        }
+        if (!open) return; // the user cancelled while restic ran: nothing is saved
+
+        try
+        {
+            var old = _config.Repos.FirstOrDefault(r => r.Id == repo.Id);
+            UpdateConfig(c => c with
+            {
+                Repos = old is null ? [.. c.Repos, repo] : c.Repos.Select(r => r.Id == repo.Id ? repo : r).ToArray(),
+            });
+            // A new repo or a changed backend is refreshed by UpdateConfig; one with the same backend (new password or keys) is not.
+            if (old is not null && old.Type == repo.Type && old.Uri == repo.Uri) _ = RefreshRepoAsync(repo.Id);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            EditRepo(x => x with { Busy = false, Test = RepoTestState.Failed, Message = $"配置保存失败：{e.Message}" });
+            return;
+        }
+        RepoEditor.Value = null;
+        Toast(mode switch
+        {
+            RepoEditorMode.Create => $"仓库 {repo.Id} 已初始化并添加",
+            RepoEditorMode.Edit => $"仓库 {repo.Id} 已更新",
+            _ => $"仓库 {repo.Id} 已添加",
+        }, ToastTone.Emerald);
+    }
+
+    /// <summary>Removes the repo from RestDeck after confirmation; the repo's snapshots and data stay where they are.</summary>
+    public void RemoveRepo(string repoId)
+    {
+        if (RemoveBlocker(repoId) is { } blocker)
+        {
+            Toast(blocker, ToastTone.Amber);
+            return;
+        }
+        RequestConfirm(new ConfirmRequest($"移除仓库 {repoId}？",
+            "只会从 RestDeck 中移除该仓库的配置，仓库中的快照和数据不会被删除，之后可以重新连接。", "移除", () =>
+            {
+                if (RemoveBlocker(repoId) is { } now) { Toast(now, ToastTone.Amber); return; }
+                Reactive.Batch(() =>
+                {
+                    UpdateConfig(c => c with { Repos = c.Repos.Where(r => r.Id != repoId).ToArray() });
+                    Snapshots.Value = Snapshots.Peek().Where(s => s.Repo != repoId).ToArray();
+                    if (SelectedRepo.Peek() == repoId) SelectedRepo.Value = "all";
+                });
+                Toast($"仓库 {repoId} 已移除", ToastTone.Emerald);
+            }));
+    }
+
+    string? RemoveBlocker(string repoId)
+    {
+        var plans = _config.Plans.Where(p => p.Repo == repoId).Select(p => p.Name).ToArray();
+        if (plans.Length > 0) return $"仓库 {repoId} 仍被计划 {string.Join("、", plans)} 使用，请先删除这些计划";
+        if (HasJobFor(repoId)) return $"仓库 {repoId} 有任务正在执行或排队，请稍后再试";
+        return null;
+    }
+
+    public bool CheckRepo(string repoId) => RunJob("check --read-data-subset=5%", "Repository Check", repoId);
+    public bool PruneRepo(string repoId) => RunJob("prune", "Repository Prune", repoId);
+    public bool UnlockRepo(string repoId) => RunJob("unlock", "Repository Unlock", repoId);
 }

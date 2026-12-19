@@ -19,8 +19,6 @@ public static class ViewIds
 
 public enum ToastTone { Zinc, Emerald, Amber }
 
-public enum RepoTestState { None, Testing, Ok }
-
 /// <summary>The job currently shown in the live banner.</summary>
 public sealed record ActiveJob(
     string TaskId, string Type, string PlanName, string RepoId, int Progress, string CurrentFile, string Stats,
@@ -33,9 +31,6 @@ public sealed record PlanDraft(
 public sealed record ExplorerState(string SnapshotId, string CurrentPath, IReadOnlyList<string> Selected);
 
 public sealed record RestoreDraft(string SnapshotId, string Repo, string Include, string Target, string Overwrite, bool DryRun);
-
-public sealed record RepoDraft(
-    string Name, string Type, string Uri, string AccessKeyId, string SecretAccessKey, string SshKeyPath, string Password, RepoTestState Test);
 
 /// <summary>A pending "are you sure?" question; <see cref="OnConfirm"/> runs only if the user accepts.</summary>
 public sealed record ConfirmRequest(string Title, string Message, string ActionLabel, Action OnConfirm);
@@ -450,52 +445,5 @@ public sealed partial class AppStore
     {
         Snapshots.Value = Snapshots.Peek().Where(s => s.Id != snapshotId).ToArray();
         Toast($"快照 {snapshotId} 已标记移除 (Forget)", ToastTone.Amber);
-    }
-
-    // ---------------------------------------------------------------- repositories
-
-    public static string DefaultUri(string type) => type switch
-    {
-        "SFTP" => "sftp:backup@192.168.10.50:/srv/restic",
-        "REST" => "rest:https://user:pass@backup.internal:8000/repo",
-        "Local" => "/mnt/external-ssd/restic-repo",
-        _ => "s3:https://s3.us-east-1.amazonaws.com/my-restic-bucket",
-    };
-
-    public void OpenRepoEditor() =>
-        RepoEditor.Value = new RepoDraft(string.Empty, "S3", DefaultUri("S3"), "AKIAIOSFODNN7EXAMPLE", "••••••••••••••••", "~/.ssh/id_ed25519", "••••••••••••••••", RepoTestState.None);
-
-    public void EditRepo(Func<RepoDraft, RepoDraft> change)
-    {
-        if (RepoEditor.Peek() is { } d) RepoEditor.Value = change(d);
-    }
-
-    public void SetRepoType(string type) => EditRepo(d => d with { Type = type, Uri = DefaultUri(type) });
-
-    public void TestRepoConnection()
-    {
-        EditRepo(d => d with { Test = RepoTestState.Testing });
-        Schedule(TimeSpan.FromMilliseconds(500), () => EditRepo(d => d with { Test = RepoTestState.Ok }));
-    }
-
-    public void SaveNewRepo()
-    {
-        if (RepoEditor.Peek() is not { } d) return;
-        string name = d.Name.Trim() is { Length: > 0 } n ? n : "custom-repo-" + Random.Shared.Next(99);
-        var repo = new RepoConfig(name, d.Type, d.Uri.Trim(), d.Password,
-            d.Type == "S3" ? d.AccessKeyId : "", d.Type == "S3" ? d.SecretAccessKey : "", d.Type == "SFTP" ? d.SshKeyPath : "");
-        Reactive.Batch(() =>
-        {
-            UpdateConfig(c => c with { Repos = [.. c.Repos, repo] });
-            RepoEditor.Value = null;
-        });
-        Toast($"仓库 {name} 已添加", ToastTone.Emerald);
-    }
-
-    public void UnlockRepo(string repoId)
-    {
-        if (Repos.Peek().All(r => r.Id != repoId)) return;
-        Repos.Value = Repos.Peek().Select(r => r.Id == repoId ? r with { Locked = false } : r).ToArray();
-        Toast($"已执行 restic unlock，仓库 {repoId} 锁已清除", ToastTone.Emerald);
     }
 }

@@ -120,11 +120,12 @@ public class AppStoreFoundationTests
     }
 
     [Fact]
-    public void Saved_plans_and_repos_go_to_config_and_survive_rebuilds()
+    public async Task Saved_plans_and_repos_go_to_config_and_survive_rebuilds()
     {
         var at = new DateTimeOffset(2026, 12, 18, 2, 0, 0, TimeSpan.Zero);
         var config = new MemoryConfigStore(Config());
-        var s = new AppStore(config, new FakeResticRunner(), () => at) { Scheduler = new FakeScheduler().Schedule, ClipboardWriter = _ => { } };
+        var runner = new FakeResticRunner();
+        var s = new AppStore(config, runner, () => at) { Scheduler = new FakeScheduler().Schedule, ClipboardWriter = _ => { } };
         s.Start();
 
         s.OpenPlanEditor();
@@ -134,10 +135,11 @@ public class AppStoreFoundationTests
         Assert.Equal(($"plan-{at.ToUnixTimeMilliseconds()}", "etc", "r1"), (saved.Id, saved.Name, saved.Repo));
         Assert.Equal(["/etc"], saved.Paths);
 
+        runner.Respond = _ => new FakeReply(Stdout: "{\"version\":2}");
         s.OpenRepoEditor();
         s.SetRepoType("Local");
         s.EditRepo(d => d with { Name = "usb", Uri = "/Volumes/usb/restic", Password = "pw2" });
-        s.SaveNewRepo();
+        await s.SaveRepo();
         Assert.Equal(new RepoConfig("usb", "Local", "/Volumes/usb/restic", "pw2"), config.Config.Repos[^1]);
 
         // A later config change rebuilds the lists from config; nothing saved above is lost.

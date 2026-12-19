@@ -1,66 +1,70 @@
-@* Add repository dialog: backend-specific fields, password, simulated connection test. *@
+@* Add / edit repository dialog: connect an existing repo or create one, backend-specific fields, real connection test. *@
 <Dialog Open="@(Store.RepoEditor.Value is not null)" OnOpenChange="OnOpenChange">
     <DialogContent Class="max-w-[min(512px,calc(100%-2rem))]">
         @if (Store.RepoEditor.Value is { } d)
         {
             <DialogHeader>
-                <DialogTitle Class="text-base">添加存储仓库 (Add Repository)</DialogTitle>
+                <DialogTitle Class="text-base">@(d.Mode == RepoEditorMode.Edit ? $"编辑仓库: {d.Name}" : "添加存储仓库 (Add Repository)")</DialogTitle>
             </DialogHeader>
 
             <div class="flex flex-col gap-3">
+                @if (d.Mode != RepoEditorMode.Edit)
+                {
+                    <SegmentedControl Options="@ModeOptions" Value="@d.Mode.ToString()" ValueChanged="SetMode" Size="ControlSize.Small" FullWidth="true" Disabled="@d.Busy" />
+                }
                 <div class="grid grid-cols-2 gap-3">
                     <Field Label="仓库名称" For="repo-name" Size="ControlSize.Small">
-                        <Input Id="repo-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: b2-offsite-backup" Size="ControlSize.Small" />
+                        <Input Id="repo-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: b2-offsite-backup" Size="ControlSize.Small" Disabled="@(d.Mode == RepoEditorMode.Edit || d.Busy)" />
                     </Field>
                     <Field Label="后端类型 (Backend)" Size="ControlSize.Small">
-                        <Select Options="@BackendOptions" Value="@d.Type" ValueChanged="SetType" Size="ControlSize.Small" Class="w-full" />
+                        <Select Options="@BackendOptions" Value="@d.Type" ValueChanged="SetType" Size="ControlSize.Small" Class="w-full" Disabled="@d.Busy" />
                     </Field>
                 </div>
 
-                <Field Label="@UriLabel(d.Type)" For="repo-uri" Size="ControlSize.Small">
-                    <Input Id="repo-uri" Value="@d.Uri" ValueChanged="SetUri" Size="ControlSize.Small" Class="font-mono" />
+                <Field Label="@UriLabel(d.Type)" For="repo-uri" Description="@(d.Type == "S3" ? AppStore.S3UriHint : null)" Size="ControlSize.Small">
+                    <Input Id="repo-uri" Value="@d.Uri" ValueChanged="SetUri" Placeholder="@AppStore.UriPlaceholder(d.Type)" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
                 </Field>
 
                 @if (d.Type == "S3")
                 {
                     <div class="grid grid-cols-2 gap-3">
                         <Field Label="Access Key ID" For="repo-ak" Size="ControlSize.Small">
-                            <Input Id="repo-ak" Value="@d.AccessKeyId" ValueChanged="SetAccessKey" Size="ControlSize.Small" Class="font-mono" />
+                            <Input Id="repo-ak" Value="@d.AccessKeyId" ValueChanged="SetAccessKey" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
                         </Field>
                         <Field Label="Secret Access Key" For="repo-sk" Size="ControlSize.Small">
-                            <PasswordField Id="repo-sk" Value="@d.SecretAccessKey" ValueChanged="SetSecret" Size="ControlSize.Small" />
+                            <PasswordField Id="repo-sk" Value="@d.SecretAccessKey" ValueChanged="SetSecret" Size="ControlSize.Small" Disabled="@d.Busy" />
                         </Field>
                     </div>
                 }
                 else if (d.Type == "SFTP")
                 {
                     <Field Label="SSH 私钥路径 (可选)" For="repo-ssh" Size="ControlSize.Small">
-                        <Input Id="repo-ssh" Value="@d.SshKeyPath" ValueChanged="SetSshKey" Size="ControlSize.Small" Class="font-mono" />
+                        <Input Id="repo-ssh" Value="@d.SshKeyPath" ValueChanged="SetSshKey" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
                     </Field>
                 }
 
                 <Field Label="仓库加密密码 (RESTIC_PASSWORD)" For="repo-pass" Size="ControlSize.Small">
-                    <PasswordField Id="repo-pass" Value="@d.Password" ValueChanged="SetPassword" Size="ControlSize.Small" />
+                    <PasswordField Id="repo-pass" Value="@d.Password" ValueChanged="SetPassword" Size="ControlSize.Small" Disabled="@d.Busy" />
                 </Field>
 
                 @if (d.Test == RepoTestState.Testing)
                 {
-                    <Alert Tone="AlertTone.Info" Description="正在探测存储后端连通性..." />
+                    <Alert Tone="AlertTone.Info" Description="正在连接仓库..." />
                 }
-                else if (d.Test == RepoTestState.Ok)
+                else if (d.Message is not null)
                 {
-                    <Alert Tone="AlertTone.Success" Title="连接成功 (RTT 24ms)" Description="检测到有效 Restic Repository v2" />
+                    <Alert Tone="@AlertToneFor(d.Test)" Description="@d.Message" />
                 }
             </div>
 
             <DialogFooter Class="sm:justify-between">
-                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.TestRepoConnection())">
+                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@d.Busy" OnClick="@(_ => RunTest())">
                     <Icon Document="@AppIcons.Plug" Class="size-3.5" />
                     <text>测试连接</text>
                 </Button>
                 <div class="flex gap-2">
                     <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Close())">取消</Button>
-                    <Button Size="ControlSize.Small" OnClick="@(_ => Store.SaveNewRepo())">初始化并保存</Button>
+                    <Button Size="ControlSize.Small" Disabled="@d.Busy" OnClick="@(_ => RunSave())">@(d.Busy ? "处理中..." : SaveLabel(d.Mode))</Button>
                 </div>
             </DialogFooter>
         }
@@ -78,6 +82,28 @@
         new("Local", "Local Directory"),
     ];
 
+    static readonly SegmentedOption[] ModeOptions =
+    [
+        new("Connect", "连接已有仓库"),
+        new("Create", "新建仓库"),
+    ];
+
+    static string SaveLabel(RepoEditorMode mode) => mode switch
+    {
+        RepoEditorMode.Create => "初始化并保存",
+        RepoEditorMode.Edit => "验证并保存",
+        _ => "连接并保存",
+    };
+
+    static AlertTone AlertToneFor(RepoTestState test) => test switch
+    {
+        RepoTestState.Ok => AlertTone.Success,
+        RepoTestState.Missing => AlertTone.Warning,
+        _ => AlertTone.Danger,
+    };
+
+    void SetMode(string v) => Store.SetRepoMode(Enum.TryParse<RepoEditorMode>(v, out var m) ? m : RepoEditorMode.Connect);
+
     static string UriLabel(string type) => type switch
     {
         "SFTP" => "SFTP URI",
@@ -92,6 +118,8 @@
     }
 
     void Close() => Store.RepoEditor.Value = null;
+    void RunTest() { _ = Store.TestRepoConnection(); }
+    void RunSave() { _ = Store.SaveRepo(); }
 
     void SetName(string v) => Store.EditRepo(x => x with { Name = v ?? string.Empty });
     void SetType(string v) => Store.SetRepoType(v ?? "S3");
