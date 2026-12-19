@@ -85,14 +85,17 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
         var stdout = onStdoutLine is null ? new StringBuilder() : null;
         var stderr = new Queue<string>();
         bool forceKilled = false;
+        Exception? callbackError = null;
 
         var outTask = Task.Run(async () =>
         {
             string? line;
             while ((line = await proc.StandardOutput.ReadLineAsync()) is not null)
             {
-                if (onStdoutLine is not null) onStdoutLine(line);
-                else stdout!.AppendLine(line);
+                if (onStdoutLine is null) { stdout!.AppendLine(line); continue; }
+                if (callbackError is not null) continue; // keep draining so restic never blocks on a full pipe
+                try { onStdoutLine(line); }
+                catch (Exception e) { callbackError = e; }
             }
         });
         var errTask = Task.Run(async () =>
@@ -132,6 +135,7 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
         try { await proc.WaitForExitAsync(); }
         finally { exited.Cancel(); }
         await Task.WhenAll(outTask, errTask);
+        if (callbackError is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(callbackError).Throw();
 
         string err;
         lock (stderr)

@@ -54,6 +54,24 @@ public class ResticRunnerTests : IDisposable
 
     static ProcessResticRunner Runner() => new(() => null);
 
+    [Fact]
+    public async Task Throwing_line_callback_does_not_hang_and_is_rethrown()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string fake = Path.Combine(_tmp, "fake", "restic");
+        Touch(fake);
+        File.WriteAllText(fake, "#!/bin/sh\ni=0\nwhile [ $i -lt 20000 ]; do echo '{\"message_type\":\"status\"}'; i=$((i+1)); done\n");
+        var runner = new ProcessResticRunner(() => fake);
+        int calls = 0;
+        var boom = new InvalidOperationException("boom");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            runner.RunAsync(new ResticCall(["x"]), Repo("r", "pw"), _ => { calls++; throw boom; })
+                  .WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Same(boom, ex);
+        Assert.Equal(1, calls);
+    }
+
     [RequiresResticFact]
     public async Task Roundtrip_with_space_and_cjk_path()
     {
