@@ -155,7 +155,7 @@ public class AppStoreTests
         s.OpenPlanEditor("plan-2"); // node_modules, *.log, cache/*
         Assert.Equal([".DS_Store", "node_modules", "*.log", "cache/*"], s.PlanExcludeRules(s.PlanEditor.Value!));
         Assert.Contains(
-            "  --exclude \".DS_Store\" \\\n  --exclude \"node_modules\" \\\n  --exclude \"*.log\" \\\n  --exclude \"cache/*\" \\\n",
+            "  --exclude .DS_Store \\\n  --exclude node_modules \\\n  --exclude \"*.log\" \\\n  --exclude \"cache/*\" \\\n",
             s.PlanPreview(s.PlanEditor.Value!));
     }
 

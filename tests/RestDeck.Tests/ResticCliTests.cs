@@ -5,31 +5,91 @@ namespace RestDeck.Tests;
 
 public class ResticCliTests
 {
-    [Fact]
-    public void PlanPreview_matches_design_format()
-    {
-        string preview = ResticCli.PlanPreview(
-            "s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod",
-            "app-config-backup",
-            ResticCli.SplitLines("/etc/nginx\n/opt/app/config\n"),
-            ResticCli.SplitLines("*.log\n*.tmp"),
-            ResticCli.SplitCommas("prod, config"),
-            new Retention(5, 7, 4, 12));
+    static readonly IReadOnlyList<string> Repo = ["-r", "/mnt/x"];
 
+    [Fact]
+    public void Backup_args_order_and_plan_tag()
+    {
+        var call = ResticCli.Backup(Repo, "mac.local", "plan-1", ["/Users/me/Documents", "/Users/me/我的 文件"], ["*.log"], null, ["docs"]);
+        Assert.Equal(["-r", "/mnt/x", "backup", "/Users/me/Documents", "/Users/me/我的 文件", "--exclude", "*.log",
+                      "--tag", "restdeck-plan=plan-1", "--tag", "docs", "--host", "mac.local", "--json"], call.Args);
+        Assert.Equal("restic -r /mnt/x backup /Users/me/Documents \"/Users/me/我的 文件\" --exclude \"*.log\" --tag restdeck-plan=plan-1 --tag docs --host mac.local --json", call.Display);
+    }
+
+    [Fact]
+    public void Backup_with_exclude_file_has_no_inline_excludes()
+    {
+        var call = ResticCli.Backup(Repo, "h", "p", ["/a"], ["x", "!y"], "/cfg/excludes/p.exclude", []);
+        Assert.Contains("--exclude-file", call.Args);
+        Assert.DoesNotContain("--exclude", call.Args);
+    }
+
+    [Fact]
+    public void ForgetPlan_filters_by_plan_tag_and_skips_zero_keeps()
+    {
+        Assert.Null(ResticCli.ForgetPlan(Repo, "p", new Retention(0, 0, 0, 0)));
+        Assert.Equal(["-r", "/mnt/x", "forget", "--tag", "restdeck-plan=p", "--keep-last", "3", "--prune"],
+            ResticCli.ForgetPlan(Repo, "p", new Retention(3, 0, 0, 0))!.Args);
+        Assert.DoesNotContain("--prune", ResticCli.ForgetPlan(Repo, "p", new Retention(3, 0, 0, 0), prune: false)!.Args);
+    }
+
+    [Fact]
+    public void PlanPreview_is_multiline_rendering_of_the_real_calls()
+    {
+        var backup = ResticCli.Backup(Repo, "mac.local", "plan-1", ["/Users/me/Documents"], ["*.log"], null, ["docs"]);
+        var forget = ResticCli.ForgetPlan(Repo, "plan-1", new Retention(5, 7, 4, 12));
         Assert.Equal(
             "# 1. 执行备份\n" +
-            "restic -r s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod backup \\\n" +
-            "  /etc/nginx \\\n" +
-            "  /opt/app/config \\\n" +
+            "restic -r /mnt/x backup \\\n" +
+            "  /Users/me/Documents \\\n" +
             "  --exclude \"*.log\" \\\n" +
-            "  --exclude \"*.tmp\" \\\n" +
-            "  --tag prod \\\n" +
-            "  --tag config\n" +
+            "  --tag restdeck-plan=plan-1 \\\n" +
+            "  --tag docs \\\n" +
+            "  --host mac.local \\\n" +
+            "  --json\n" +
             "\n" +
             "# 2. 应用保留策略\n" +
-            "restic -r s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod forget --keep-last 5 --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune",
-            preview);
+            "restic -r /mnt/x forget --tag restdeck-plan=plan-1 --keep-last 5 --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune",
+            ResticCli.PlanPreview(backup, forget, ["*.log"], null));
     }
+
+    [Fact]
+    public void PlanPreview_exclude_file_step_and_missing_policy()
+    {
+        string[] rules = ["bin/", "obj/", "*.log", "*.tmp", "node_modules", ".cache"];
+        var backup = ResticCli.Backup(Repo, "h", "p", ["/opt/app"], rules, "/cfg/excludes/app.exclude", []);
+        string preview = ResticCli.PlanPreview(backup, null, rules, "/cfg/excludes/app.exclude");
+        Assert.StartsWith("# 0. 写入排除规则文件 (6 条)\nmkdir -p /cfg/excludes\ncat > /cfg/excludes/app.exclude <<'EOF'\nbin/\nobj/\n*.log\n*.tmp\nnode_modules\n.cache\nEOF\n\n# 1. 执行备份\n", preview);
+        Assert.EndsWith("# 2. 应用保留策略\n# 未设置保留策略，跳过", preview);
+    }
+
+    [Fact]
+    public void Restore_args()
+    {
+        Assert.Equal(
+            "restic -r /mnt/x restore a8f3d91c --target /Users/me/Downloads/restic-restore --overwrite if-newer --include /etc/nginx --include /var/backups --dry-run --json",
+            ResticCli.Restore(Repo, "a8f3d91c", "/Users/me/Downloads/restic-restore", ["/etc/nginx", "/var/backups"], "if-newer", true).Display);
+    }
+
+    [Fact]
+    public void RepoArgs_expands_local_path_and_adds_sftp_key()
+    {
+        Assert.Equal(["-r", "/Users/me/backup"], ResticCli.RepoArgs(new RepoConfig("l", "Local", "~/backup", "pw"), "/Users/me"));
+        Assert.Equal(["-r", "sftp:u@h:/r", "-o", "sftp.args=-i /Users/me/.ssh/k"],
+            ResticCli.RepoArgs(new RepoConfig("s", "SFTP", "sftp:u@h:/r", "pw", SshKeyPath: "~/.ssh/k"), "/Users/me"));
+    }
+
+    [Theory]
+    [InlineData("~", "/Users/me")]
+    [InlineData("~/a b", "/Users/me/a b")]
+    [InlineData("/x", "/x")]
+    [InlineData("~bob/x", "~bob/x")]
+    public void ExpandHome(string input, string expected) => Assert.Equal(expected, ResticCli.ExpandHome(input, "/Users/me"));
+
+    [Theory]
+    [InlineData("/a", true)] [InlineData("~/a", true)] [InlineData("~", true)]
+    [InlineData("a/b", false)] [InlineData("./a", false)] [InlineData("~bob", false)]
+    public void IsUsablePath(string p, bool ok) => Assert.Equal(ok, ResticCli.IsUsablePath(p));
 
     [Fact]
     public void ExcludeRules_drops_comments_and_blank_lines()
@@ -45,58 +105,6 @@ public class ResticCliTests
         // Later patterns win in restic, so dropping an earlier duplicate never changes what gets excluded.
         Assert.Equal(["node_modules", ".DS_Store", "!.cache/keep", "*.log"],
             ResticCli.MergeExcludes(["# global", "*.log", "node_modules", ".DS_Store"], ["!.cache/keep", "*.log"]));
-    }
-
-    [Fact]
-    public void PlanPreview_moves_many_rules_to_an_exclude_file()
-    {
-        string[] rules = ["# build output", "bin/", "obj/", "*.log", "*.tmp", "node_modules", ".cache"];
-        string preview = ResticCli.PlanPreview("/srv/restic", "app-config-backup", ["/opt/app"], rules, ["prod"], new Retention(1, 1, 1, 1));
-
-        Assert.StartsWith(
-            "# 0. 写入排除规则文件 (6 条)\n" +
-            "mkdir -p ~/.config/resticui/excludes\n" +
-            "cat > ~/.config/resticui/excludes/app-config-backup.exclude <<'EOF'\n" +
-            "bin/\nobj/\n*.log\n*.tmp\nnode_modules\n.cache\n" +
-            "EOF\n" +
-            "\n" +
-            "# 1. 执行备份\n" +
-            "restic -r /srv/restic backup \\\n" +
-            "  /opt/app \\\n" +
-            "  --exclude-file ~/.config/resticui/excludes/app-config-backup.exclude \\\n" +
-            "  --tag prod\n",
-            preview);
-        Assert.DoesNotContain("--exclude \"", preview);
-    }
-
-    [Fact]
-    public void PlanPreview_uses_exclude_file_for_negated_rules()
-    {
-        string preview = ResticCli.PlanPreview("/srv/restic", " home dirs ", ["/home"], ["/home/*", "!/home/dev"], [], new Retention(1, 1, 1, 1));
-        Assert.Contains("  --exclude-file ~/.config/resticui/excludes/home-dirs.exclude\n", preview);
-    }
-
-    [Fact]
-    public void RestorePreview_root_include_adds_no_include_flag()
-    {
-        Assert.Equal(
-            "restic restore a8f3d91c --target \"/tmp/restic-restore\" --overwrite always",
-            ResticCli.RestorePreview("a8f3d91c", "/tmp/restic-restore", "/", "always", dryRun: false));
-    }
-
-    [Fact]
-    public void RestorePreview_multiple_includes_and_dry_run()
-    {
-        Assert.Equal(
-            "restic restore a8f3d91c --target \"/tmp/restic-restore\" --overwrite if-newer --include \"/etc/nginx\" --include \"/var/backups\" --dry-run",
-            ResticCli.RestorePreview("a8f3d91c", "  ", "/etc/nginx, /var/backups", "if-newer", dryRun: true));
-    }
-
-    [Fact]
-    public void JobCommand_only_backup_gets_paths()
-    {
-        Assert.Equal("restic -r /mnt/x backup /var/lib/docker/volumes --tag manual", ResticCli.JobCommand("/mnt/x", "backup"));
-        Assert.Equal("restic -r /mnt/x check", ResticCli.JobCommand("/mnt/x", "check"));
     }
 
     [Theory]

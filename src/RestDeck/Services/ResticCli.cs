@@ -5,7 +5,27 @@ using RestDeck.Models;
 
 namespace RestDeck.Services;
 
-/// <summary>Builds the "equivalent restic CLI" previews shown in the plan and restore dialogs.</summary>
+/// <summary>A restic invocation as an argument list; <see cref="Display"/> is the shell-style rendering of those same arguments.</summary>
+public sealed record ResticCall(IReadOnlyList<string> Args)
+{
+    const string SpecialChars = "*?[]!$'\"#&;|<>(){}~\\` ";
+
+    public static string Quote(string arg)
+    {
+        if (arg.Length > 0 && arg.IndexOfAny(SpecialChars.ToCharArray()) < 0) return arg;
+        var sb = new System.Text.StringBuilder("\"");
+        foreach (char c in arg)
+        {
+            if (c is '"' or '\\' or '$' or '`') sb.Append('\\');
+            sb.Append(c);
+        }
+        return sb.Append('"').ToString();
+    }
+
+    public string Display => "restic " + string.Join(' ', Args.Select(Quote));
+}
+
+/// <summary>Builds restic argument lists and the "equivalent restic CLI" previews shown in the plan and restore dialogs.</summary>
 public static class ResticCli
 {
     public static IReadOnlyList<string> SplitLines(string? text) =>
@@ -35,52 +55,99 @@ public static class ResticCli
     public static bool NeedsExcludeFile(IReadOnlyList<string> rules) =>
         rules.Count > InlineExcludeLimit || rules.Any(r => r.StartsWith('!'));
 
-    const string ExcludeDir = "~/.config/resticui/excludes";
+    public static string Home { get; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    public static string ExcludeFilePath(string planName)
+    public static string ExpandHome(string path, string home) =>
+        path == "~" ? home : path.StartsWith("~/", StringComparison.Ordinal) ? home + path[1..] : path;
+
+    public static bool IsUsablePath(string path) => path.StartsWith('/') || path == "~" || path.StartsWith("~/", StringComparison.Ordinal);
+
+    public static IReadOnlyList<string> RepoArgs(RepoConfig repo, string home)
+    {
+        var args = new List<string> { "-r", repo.Type == "Local" ? ExpandHome(repo.Uri, home) : repo.Uri };
+        if (repo.Type == "SFTP" && repo.SshKeyPath.Length > 0)
+        {
+            args.Add("-o");
+            args.Add($"sftp.args=-i {ExpandHome(repo.SshKeyPath, home)}");
+        }
+        return args;
+    }
+
+    public static ResticCall Call(IReadOnlyList<string> repoArgs, params string[] args) => new([.. repoArgs, .. args]);
+
+    public static string PlanTag(string planId) => $"restdeck-plan={planId}";
+
+    public static string PlanSlug(string planName)
     {
         string slug = string.Join('-', planName.Split(' ', StringSplitOptions.RemoveEmptyEntries));
-        return $"{ExcludeDir}/{(slug.Length > 0 ? slug : "new-plan")}.exclude";
+        return slug.Length > 0 ? slug : "new-plan";
     }
 
-    public static string PlanPreview(string repoUri, string planName, IEnumerable<string> paths, IEnumerable<string> excludeLines, IEnumerable<string> tags, Retention keep)
+    public static ResticCall Backup(IReadOnlyList<string> repoArgs, string host, string planId, IReadOnlyList<string> paths,
+        IReadOnlyList<string> excludeRules, string? excludeFile, IReadOnlyList<string> tags)
     {
-        var rules = ExcludeRules(excludeLines);
-        var backupParts = new List<string> { $"restic -r {repoUri} backup" };
-        backupParts.AddRange(paths);
+        var a = new List<string> { "backup" };
+        a.AddRange(paths);
+        if (excludeFile is not null) { a.Add("--exclude-file"); a.Add(excludeFile); }
+        else foreach (var r in excludeRules) { a.Add("--exclude"); a.Add(r); }
+        a.Add("--tag"); a.Add(PlanTag(planId));
+        foreach (var t in tags) { a.Add("--tag"); a.Add(t); }
+        a.Add("--host"); a.Add(host);
+        a.Add("--json");
+        return Call(repoArgs, [.. a]);
+    }
+
+    public static ResticCall? ForgetPlan(IReadOnlyList<string> repoArgs, string planId, Retention keep, bool prune = true)
+    {
+        var a = new List<string> { "forget", "--tag", PlanTag(planId) };
+        void Keep(string flag, int n) { if (n > 0) { a.Add(flag); a.Add(n.ToString()); } }
+        Keep("--keep-last", keep.Last);
+        Keep("--keep-daily", keep.Daily);
+        Keep("--keep-weekly", keep.Weekly);
+        Keep("--keep-monthly", keep.Monthly);
+        if (a.Count == 3) return null;
+        if (prune) a.Add("--prune");
+        return Call(repoArgs, [.. a]);
+    }
+
+    public static ResticCall Restore(IReadOnlyList<string> repoArgs, string snapshotId, string target, IReadOnlyList<string> includes, string overwrite, bool dryRun)
+    {
+        var a = new List<string> { "restore", snapshotId, "--target", target, "--overwrite", overwrite };
+        foreach (var i in includes) { a.Add("--include"); a.Add(i); }
+        if (dryRun) a.Add("--dry-run");
+        a.Add("--json");
+        return Call(repoArgs, [.. a]);
+    }
+
+    static readonly string[] FlagsWithoutValue = ["--json", "--prune", "--dry-run"];
+
+    public static string PlanPreview(ResticCall backup, ResticCall? forget, IReadOnlyList<string> excludeRules, string? excludeFile)
+    {
         string writeStep = string.Empty;
-        if (NeedsExcludeFile(rules))
+        if (excludeFile is not null)
         {
-            string file = ExcludeFilePath(planName);
-            writeStep = $"# 0. 写入排除规则文件 ({rules.Count} 条)\nmkdir -p {ExcludeDir}\ncat > {file} <<'EOF'\n{string.Join('\n', rules)}\nEOF\n\n";
-            backupParts.Add($"--exclude-file {file}");
+            string dir = System.IO.Path.GetDirectoryName(excludeFile) ?? string.Empty;
+            writeStep = $"# 0. 写入排除规则文件 ({excludeRules.Count} 条)\nmkdir -p {dir}\ncat > {excludeFile} <<'EOF'\n{string.Join('\n', excludeRules)}\nEOF\n\n";
         }
-        else
-            backupParts.AddRange(rules.Select(e => $"--exclude \"{e}\""));
-        backupParts.AddRange(tags.Select(t => $"--tag {t}"));
-        string backupCmd = string.Join(" \\\n  ", backupParts);
 
-        string forgetCmd = $"restic -r {repoUri} forget --keep-last {keep.Last} --keep-daily {keep.Daily} --keep-weekly {keep.Weekly} --keep-monthly {keep.Monthly} --prune";
-
+        var args = backup.Args;
+        int sub = 0;
+        while (sub < args.Count && (args[sub] != "backup" || (sub > 0 && args[sub - 1] is "-r" or "-o"))) sub++;
+        var lines = new List<string> { "restic " + string.Join(' ', args.Take(sub + 1).Select(ResticCall.Quote)) };
+        for (int i = sub + 1; i < args.Count; i++)
+        {
+            string a = args[i];
+            if (a.StartsWith("--", StringComparison.Ordinal) && !FlagsWithoutValue.Contains(a) && i + 1 < args.Count)
+            {
+                lines.Add($"{ResticCall.Quote(a)} {ResticCall.Quote(args[i + 1])}");
+                i++;
+            }
+            else lines.Add(ResticCall.Quote(a));
+        }
+        string backupCmd = string.Join(" \\\n  ", lines);
+        string forgetCmd = forget?.Display ?? "# 未设置保留策略，跳过";
         return $"{writeStep}# 1. 执行备份\n{backupCmd}\n\n# 2. 应用保留策略\n{forgetCmd}";
     }
-
-    public static string RestorePreview(string snapshotId, string? target, string? include, string overwrite, bool dryRun)
-    {
-        string tgt = string.IsNullOrWhiteSpace(target) ? "/tmp/restic-restore" : target.Trim();
-        string cmd = $"restic restore {snapshotId} --target \"{tgt}\" --overwrite {overwrite}";
-        string inc = (include ?? string.Empty).Trim();
-        if (inc.Length > 0 && inc != "/")
-        {
-            foreach (var p in SplitCommas(inc))
-                cmd += $" --include \"{p}\"";
-        }
-        if (dryRun) cmd += " --dry-run";
-        return cmd;
-    }
-
-    public static string JobCommand(string repoUri, string type) =>
-        $"restic -r {repoUri} {type} {(type == "backup" ? "/var/lib/docker/volumes --tag manual" : string.Empty)}".Trim();
 
     /// <summary>Human-readable text for the cron patterns used by the plans ("0 */6 * * *" → "每 6 小时执行").</summary>
     public static string DescribeCron(string? cron)

@@ -187,7 +187,9 @@ public sealed class AppStore
 
         var task = new TaskRecord(
             jobId, type, planName, repoId, JobStatus.Running, now, "0.0s", "计算中...",
-            ResticCli.JobCommand(repo.Uri, type),
+            (type == "backup"
+                ? ResticCli.Backup(["-r", repo.Uri], "localhost", "manual", ["/var/lib/docker/volumes"], [], null, ["manual"])
+                : ResticCli.Call(["-r", repo.Uri], type)).Display,
             new TaskStats(0, 0, 0, 0, "0 B", "0 B"),
             $"open repository\nrepository {repoId} opened (version 2, compression level auto)\nacquiring lock...\nstarting {type} operation...\n");
 
@@ -317,13 +319,19 @@ public sealed class AppStore
     public IReadOnlyList<string> PlanExcludeRules(PlanDraft d) =>
         ResticCli.MergeExcludes(GlobalExcludes.Value, ResticCli.SplitLines(d.Excludes));
 
-    public string PlanPreview(PlanDraft d) => ResticCli.PlanPreview(
-        RepoOrFirst(d.Repo).Uri,
-        d.Name,
-        ResticCli.SplitLines(d.Paths),
-        PlanExcludeRules(d),
-        ResticCli.SplitCommas(d.Tags),
-        new Retention(d.KeepLast, d.KeepDaily, d.KeepWeekly, d.KeepMonthly));
+    public string PlanPreview(PlanDraft d)
+    {
+        // Temporary: later tasks derive host, repo args and exclude file from real config.
+        string[] repoArgs = ["-r", RepoOrFirst(d.Repo).Uri];
+        string planId = d.Id ?? "new-plan";
+        var rules = PlanExcludeRules(d);
+        string? file = ResticCli.NeedsExcludeFile(rules)
+            ? ResticCli.ExpandHome($"~/.config/resticui/excludes/{ResticCli.PlanSlug(d.Name)}.exclude", ResticCli.Home)
+            : null;
+        var backup = ResticCli.Backup(repoArgs, "localhost", planId, ResticCli.SplitLines(d.Paths), rules, file, ResticCli.SplitCommas(d.Tags));
+        var forget = ResticCli.ForgetPlan(repoArgs, planId, new Retention(d.KeepLast, d.KeepDaily, d.KeepWeekly, d.KeepMonthly));
+        return ResticCli.PlanPreview(backup, forget, rules, file);
+    }
 
     public void SavePlan()
     {
@@ -406,7 +414,10 @@ public sealed class AppStore
     }
 
     public static string RestorePreview(RestoreDraft d) =>
-        ResticCli.RestorePreview(d.SnapshotId, d.Target, d.Include, d.Overwrite, d.DryRun);
+        ResticCli.Restore(["-r", "/tmp/restic-repo"], d.SnapshotId,
+            string.IsNullOrWhiteSpace(d.Target) ? "/tmp/restic-restore" : d.Target.Trim(),
+            d.Include.Trim() is { Length: > 0 } inc && inc != "/" ? ResticCli.SplitCommas(inc) : [],
+            d.Overwrite, d.DryRun).Display;
 
     public void ExecuteRestore()
     {
