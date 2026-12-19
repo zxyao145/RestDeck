@@ -241,7 +241,8 @@ public sealed partial class AppStore
         string head = $"{spec.Type} 任务 ({spec.PlanName})";
         switch (status)
         {
-            case JobStatus.Success or JobStatus.Warning: Toast($"{head} 已完成", ToastTone.Emerald); break;
+            case JobStatus.Success: Toast($"{head} 已完成", ToastTone.Emerald); break;
+            case JobStatus.Warning: Toast($"{head} 已完成，但有警告", ToastTone.Amber); break; // e.g. a failed forget: never a green success
             case JobStatus.Cancelled: Toast($"{head} 已停止"); break;
             default: Toast($"{head} 失败", ToastTone.Amber); break;
         }

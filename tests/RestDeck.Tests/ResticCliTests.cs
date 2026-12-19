@@ -112,6 +112,15 @@ public class ResticCliTests
     [InlineData("a/b", false)] [InlineData("./a", false)] [InlineData("~bob", false)]
     public void IsUsablePath(string p, bool ok) => Assert.Equal(ok, ResticCli.IsUsablePath(p));
 
+    [Theory]
+    [InlineData("~/Library/Caches", "/Users/me/Library/Caches")]
+    [InlineData("!~/Library/Caches/keep", "!/Users/me/Library/Caches/keep")]
+    [InlineData("~", "~")]
+    [InlineData("~other/x", "~other/x")]
+    [InlineData("a/~/b", "a/~/b")]
+    [InlineData("*.log", "*.log")]
+    public void ExpandExcludeHome(string rule, string expected) => Assert.Equal(expected, ResticCli.ExpandExcludeHome(rule, "/Users/me"));
+
     [Fact]
     public void ExcludeRules_drops_comments_and_blank_lines()
     {

@@ -125,7 +125,9 @@ public class JobEngineTests
         var t = s.Tasks.Value[0];
         Assert.Equal(JobStatus.Warning, t.Status);
         Assert.Contains("permission denied", t.Logs);
-        Assert.Contains("backup 任务 (docs) 已完成", ToastTitles(s));
+        var toast = Assert.Single(s.Toasts.Peek(), x => x.Title == "backup 任务 (docs) 已完成，但有警告");
+        Assert.Equal(AwA.Arc.ToastTone.Warning, toast.Tone);
+        Assert.DoesNotContain("backup 任务 (docs) 已完成", ToastTitles(s)); // the green success toast
     }
 
     [Fact]

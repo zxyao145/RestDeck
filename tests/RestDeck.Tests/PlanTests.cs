@@ -396,6 +396,30 @@ public class PlanTests
     }
 
     [Fact]
+    public async Task Leading_tilde_in_exclude_rules_is_expanded_in_preview_and_run()
+    {
+        // restic does not expand ~ in --exclude patterns, so "~/Library/Caches" would never match.
+        string home = ResticCli.Home;
+        var (s, runner, config) = Create([R1],
+            [Plan("p1", "inline", excludes: ["~/Library/Caches"]), Plan("p2", "file", excludes: ["!~/.Trash/keep", "a~/b", "~"])],
+            globals: ["~/.Trash", "# ~/comment"]);
+
+        s.OpenPlanEditor("p1");
+        string preview = s.PlanPreview(s.PlanEditor.Value!);
+        s.PlanEditor.Value = null;
+        s.RunPlan("p1");
+        await s.WhenIdle();
+        s.RunPlan("p2");
+        await s.WhenIdle();
+
+        var backups = JobCalls(runner).Where(c => c.Args[2] == "backup").ToList();
+        Assert.Equal([home + "/.Trash", home + "/Library/Caches"],
+            backups[0].Args.Select((a, i) => (a, i)).Where(x => x.a == "--exclude").Select(x => backups[0].Args[x.i + 1]));
+        Assert.Contains(backups[0].Display, preview.Replace(" \\\n  ", " "));
+        Assert.Equal($"{home}/.Trash\n!{home}/.Trash/keep\na~/b\n~\n", config.ExcludeFiles["/mem/excludes/file.exclude"]);
+    }
+
+    [Fact]
     public async Task Preview_matches_executed_command()
     {
         var (s, runner, _) = Create([R1, R2], [], globals: [".DS_Store", "*.tmp", "node_modules", ".cache"]);

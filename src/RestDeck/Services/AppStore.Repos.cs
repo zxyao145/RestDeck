@@ -312,6 +312,7 @@ public sealed partial class AppStore
         if (checkName && name.Length == 0) return "请填写仓库名称";
         if (checkName && d.Mode != RepoEditorMode.Edit && _config.Repos.Any(r => r.Id == name)) return "仓库名称已存在";
         if (d.Uri.Trim().Length == 0) return "请填写仓库地址";
+        if (d.Type == "Local" && !ResticCli.IsUsablePath(d.Uri.Trim())) return "本地仓库路径必须是绝对路径或以 ~/ 开头";
         if (d.Password.Length == 0) return "请填写仓库密码";
         return null;
     }

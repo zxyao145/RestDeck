@@ -87,6 +87,32 @@ public class ResticRunnerTests : IDisposable
         Assert.Equal((0, "eof", ""), (r.ExitCode, r.Stdout.Trim(), r.Stderr));
     }
 
+    [Fact]
+    public async Task S3_repo_drops_inherited_aws_session_credentials()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string fake = Path.Combine(_tmp, "fake", "restic");
+        Touch(fake);
+        File.WriteAllText(fake, "#!/bin/sh\nenv\n");
+        string[] stale = ["AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_SECURITY_TOKEN"];
+        var saved = stale.ToDictionary(v => v, Environment.GetEnvironmentVariable);
+        foreach (var v in stale) Environment.SetEnvironmentVariable(v, "from-the-shell");
+        try
+        {
+            var s3 = new RepoConfig("r2", "S3", "s3:https://s3.example/bucket", "pw", "AKID", "SECRET");
+            var r = await new ProcessResticRunner(() => fake).RunAsync(new ResticCall(["x"]), s3).WaitAsync(TimeSpan.FromSeconds(10));
+
+            var env = r.Stdout.Split('\n');
+            Assert.DoesNotContain(env, line => stale.Any(v => line.StartsWith(v + "=", StringComparison.Ordinal)));
+            Assert.Contains("AWS_ACCESS_KEY_ID=AKID", env);
+            Assert.Contains("AWS_SECRET_ACCESS_KEY=SECRET", env);
+        }
+        finally
+        {
+            foreach (var (v, value) in saved) Environment.SetEnvironmentVariable(v, value);
+        }
+    }
+
     [RequiresResticFact]
     public async Task Roundtrip_with_space_and_cjk_path()
     {

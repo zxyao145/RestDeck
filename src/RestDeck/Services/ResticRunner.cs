@@ -72,6 +72,9 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
         foreach (var a in call.Args) psi.ArgumentList.Add(a);
         foreach (var v in new[] { "RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE", "RESTIC_PASSWORD_FILE", "RESTIC_PASSWORD_COMMAND" })
             psi.Environment.Remove(v);
+        if (repo.Type == "S3") // a shell's temporary or profile credentials must never mix with the repo's own keys
+            foreach (var v in new[] { "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN", "AWS_PROFILE" })
+                psi.Environment.Remove(v);
         psi.Environment["RESTIC_PASSWORD"] = repo.Password;
         if (repo.AccessKeyId.Length > 0) psi.Environment["AWS_ACCESS_KEY_ID"] = repo.AccessKeyId;
         if (repo.SecretAccessKey.Length > 0) psi.Environment["AWS_SECRET_ACCESS_KEY"] = repo.SecretAccessKey;
@@ -124,7 +127,7 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
                 TryKill(proc);
                 return;
             }
-            try { kill(proc.Id, SigInt); } catch { }
+            try { if (!proc.HasExited) kill(proc.Id, SigInt); } catch { } // once reaped, the pid may belong to another process
             try
             {
                 await Task.Delay(StopGrace, exited.Token);

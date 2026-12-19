@@ -360,6 +360,27 @@ public class RepoManagementTests
         Assert.Null(s.RepoEditor.Value);
     }
 
+    [Theory]
+    [InlineData("restic-repo", false)]
+    [InlineData("./backups", false)]
+    [InlineData("~backups", false)]
+    [InlineData("/Volumes/usb/restic", true)]
+    [InlineData("~/restic", true)]
+    [InlineData("~", true)]
+    public async Task Local_repo_path_must_be_absolute_or_under_home(string uri, bool ok)
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(0, Version2);
+        Fill(s, RepoEditorMode.Connect, uri: uri);
+
+        await s.TestRepoConnection();
+
+        var d = s.RepoEditor.Value!;
+        if (ok) Assert.Equal(RepoTestState.Ok, d.Test);
+        else Assert.Equal((RepoTestState.None, "本地仓库路径必须是绝对路径或以 ~/ 开头"), (d.Test, d.Message));
+        Assert.Equal(ok, runner.Calls.Count > 0);
+    }
+
     [Fact]
     public async Task Test_connection_validates_before_calling_restic()
     {

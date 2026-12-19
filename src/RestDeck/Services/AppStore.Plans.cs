@@ -96,8 +96,13 @@ public sealed partial class AppStore
         if (PlanEditor.Peek() is { } d) PlanEditor.Value = change(d) with { Error = null };
     }
 
-    public IReadOnlyList<string> PlanExcludeRules(PlanDraft d) =>
-        ResticCli.MergeExcludes(GlobalExcludes.Value, ResticCli.SplitLines(d.Excludes));
+    public IReadOnlyList<string> PlanExcludeRules(PlanDraft d) => ExcludeRulesFor(GlobalExcludes.Value, ResticCli.SplitLines(d.Excludes));
+
+    /// <summary>A plan's final exclude rules (see <see cref="ResticCli.MergeExcludes"/>), with <c>~/</c> expanded as restic will not.</summary>
+    static IReadOnlyList<string> ExcludeRulesFor(IEnumerable<string> globalLines, IEnumerable<string> planLines) =>
+        ResticCli.MergeExcludes(
+            globalLines.Select(r => ResticCli.ExpandExcludeHome(r, ResticCli.Home)),
+            planLines.Select(r => ResticCli.ExpandExcludeHome(r, ResticCli.Home)));
 
     /// <summary>What a run of the draft would execute, from the same calls <see cref="RunPlan"/> builds.</summary>
     public string PlanPreview(PlanDraft d)
@@ -184,7 +189,7 @@ public sealed partial class AppStore
     PlanCalls BuildPlanCalls(PlanConfig plan, RepoConfig repo)
     {
         var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
-        var rules = ResticCli.MergeExcludes(_config.GlobalExcludes, plan.Excludes);
+        var rules = ExcludeRulesFor(_config.GlobalExcludes, plan.Excludes);
         string? file = ResticCli.NeedsExcludeFile(rules) ? _configStore.ExcludeFilePath(plan.Name) : null;
         var paths = plan.Paths.Select(p => ResticCli.ExpandHome(p, ResticCli.Home)).ToArray();
         return new PlanCalls(

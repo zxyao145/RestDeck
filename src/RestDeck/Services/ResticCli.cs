@@ -75,6 +75,12 @@ public static class ResticCli
         return sb.ToString();
     }
 
+    /// <summary>restic does not expand <c>~</c> in exclude patterns: a leading <c>~/</c>, also after a leading <c>!</c>, becomes the home directory.</summary>
+    public static string ExpandExcludeHome(string rule, string home) =>
+        rule.StartsWith("~/", StringComparison.Ordinal) ? home + rule[1..]
+        : rule.StartsWith("!~/", StringComparison.Ordinal) ? "!" + home + rule[2..]
+        : rule;
+
     public static bool IsUsablePath(string path) => path.StartsWith('/') || path == "~" || path.StartsWith("~/", StringComparison.Ordinal);
 
     public static IReadOnlyList<string> RepoArgs(RepoConfig repo, string home)
