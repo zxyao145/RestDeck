@@ -117,6 +117,12 @@ public sealed partial class AppStore
         lock (_jobLock) return _active?.RepoId == repoId || _queue.Any(q => q.Spec.RepoId == repoId);
     }
 
+    /// <summary>True while a run of the plan runs or waits in the queue.</summary>
+    internal bool HasJobForPlan(string planId)
+    {
+        lock (_jobLock) return _active?.PlanId == planId || _queue.Any(q => q.Spec.PlanId == planId);
+    }
+
     /// <summary>Asks restic to stop (SIGINT) and shows "正在停止..." until it exits. Queued jobs still run afterwards.</summary>
     public void StopActiveJob()
     {
@@ -167,7 +173,7 @@ public sealed partial class AppStore
     }
 
     JobRun NewRun(JobSpec spec, string taskId) =>
-        new(this, _runner, taskId, spec.RepoId, _config.Repos.FirstOrDefault(r => r.Id == spec.RepoId), _now());
+        new(this, _runner, taskId, spec.RepoId, spec.PlanId, _config.Repos.FirstOrDefault(r => r.Id == spec.RepoId), _now());
 
     /// <summary>Shows the job as running (on the UI thread), then starts its body.</summary>
     void Begin(JobSpec spec, JobRun run)
@@ -290,18 +296,20 @@ internal sealed class JobRun
     long _lastProgress;
     volatile Task? _lastCall;
 
-    internal JobRun(AppStore store, IResticRunner runner, string taskId, string repoId, RepoConfig? repo, DateTimeOffset startedAt)
+    internal JobRun(AppStore store, IResticRunner runner, string taskId, string repoId, string? planId, RepoConfig? repo, DateTimeOffset startedAt)
     {
         _store = store;
         _runner = runner;
         TaskId = taskId;
         _repoId = repoId;
+        PlanId = planId;
         _repo = repo;
         StartedAt = startedAt;
     }
 
     internal string TaskId { get; }
     internal string RepoId => _repoId;
+    internal string? PlanId { get; }
     internal DateTimeOffset StartedAt { get; }
 
     /// <summary>Cancelled when the user stops the job; restic calls made through <see cref="Restic"/> get SIGINT.</summary>

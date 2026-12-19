@@ -211,11 +211,14 @@ public sealed partial class AppStore
 
     /// <summary>
     /// Runs the plan as one job: backup, then the plan's forget --prune only if the backup fully succeeded.
-    /// A scheduled run queues behind a running job; a manual one is refused while busy. False when neither started nor queued.
+    /// A scheduled run queues behind a running job, and is skipped (no toast) while a run of the same plan runs or waits,
+    /// so slots that pass during a long backup never pile up. A manual run is refused while busy.
+    /// False when neither started nor queued.
     /// </summary>
     public bool RunPlan(string planId, bool scheduled = false)
     {
         if (_config.Plans.FirstOrDefault(p => p.Id == planId) is not { } plan) return false;
+        if (scheduled && HasJobForPlan(plan.Id)) return false;
         return EnqueueJob(new JobSpec(PlanRunType, plan.Name, plan.Repo, plan.Id, run => PlanJob(run, planId, plan.Repo)), scheduled);
     }
 

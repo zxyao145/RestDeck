@@ -103,6 +103,48 @@ public class ScheduleTests
         Assert.Contains(JobCalls(runner), c => c.Args.Contains("backup"));
     }
 
+    static int PlanBackups(FakeResticRunner runner, string planId) =>
+        JobCalls(runner).Count(c => c.Args.Contains("backup") && c.Args.Contains(ResticCli.PlanTag(planId)));
+
+    [Fact]
+    public async Task Scheduled_run_of_a_plan_that_is_running_is_skipped()
+    {
+        var (s, runner, clock) = Create(Local(2026, 12, 18, 0, 59), Plan("p1", "0 * * * *"));
+        runner.Hold = true;
+        Assert.True(s.RunPlan("p1")); // a backup that outlasts the next two hourly slots
+
+        clock.Now = Local(2026, 12, 18, 1, 0, 5);
+        s.SchedulerTick();
+        clock.Now = Local(2026, 12, 18, 2, 0, 5);
+        s.SchedulerTick();
+        Assert.Equal(0, s.QueueLength.Value);
+
+        runner.Release(); // the backup
+        runner.Release(); // its forget
+        await s.WhenIdle();
+        Assert.Equal(1, PlanBackups(runner, "p1"));
+        Assert.Equal("12-18 03:00", NextRun(s, "p1"));
+    }
+
+    [Fact]
+    public async Task Scheduled_run_of_a_plan_already_queued_is_not_queued_again()
+    {
+        var (s, runner, clock) = Create(Local(2026, 12, 18, 0, 59), Plan("p1", "0 * * * *"), Plan("p2", "0 5 * * *"));
+        runner.Hold = true;
+        Assert.True(s.RunPlan("p2"));
+
+        clock.Now = Local(2026, 12, 18, 1, 0, 5);
+        s.SchedulerTick();
+        Assert.Equal(1, s.QueueLength.Value);
+        clock.Now = Local(2026, 12, 18, 2, 0, 5);
+        s.SchedulerTick();
+        Assert.Equal(1, s.QueueLength.Value);
+
+        for (int i = 0; i < 4; i++) runner.Release(); // p2's backup and forget, then p1's
+        await s.WhenIdle();
+        Assert.Equal((1, 1), (PlanBackups(runner, "p1"), PlanBackups(runner, "p2")));
+    }
+
     [Fact]
     public async Task Invalid_cron_never_runs()
     {
