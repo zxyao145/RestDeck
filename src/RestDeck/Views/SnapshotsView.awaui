@@ -1,0 +1,74 @@
+@* VIEW 3: Snapshots — table with copy-id, browse files, restore, forget; policy prune. *@
+@{ var snaps = Store.FilteredSnapshots(); }
+<div class="mx-auto flex max-w-[1400px] flex-col gap-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+        <text class="text-xs text-zinc-500">共 <span class="font-mono font-semibold text-zinc-900 dark:text-zinc-100">@snaps.Count</span> 个快照 · 点击「浏览文件」可按目录树勾选单文件恢复</text>
+        <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutline" @onclick="() => Store.RunPolicyPrune()">
+            <Icon Document="@AppIcons.Scissors" Class="size-3.5" />
+            <text>执行保留策略清理 (Prune)</text>
+        </Button>
+    </div>
+
+    <div class="@Ui.Card overflow-hidden">
+        <Table Class="text-xs tabular-nums">
+            <TableHeader>
+                <TableRow Class="@Ui.TableHeadRow">
+                    <TableHead Class="@Ui.Th pl-3.5">Snapshot ID</TableHead>
+                    <TableHead Class="@Ui.Th">创建时间</TableHead>
+                    <TableHead Class="@Ui.Th">仓库</TableHead>
+                    <TableHead Class="@Ui.Th">主机 (Host)</TableHead>
+                    <TableHead Class="@Ui.Th">备份路径 (Paths)</TableHead>
+                    <TableHead Class="@Ui.Th">标签</TableHead>
+                    <TableHead Class="@Ui.Th text-right">大小</TableHead>
+                    <TableHead Class="@Ui.Th pr-3.5 text-right">操作</TableHead>
+                </TableRow>
+            </TableHeader>
+            <TableBody>
+                @foreach (var s in snaps)
+                {
+                    <TableRow @key="s.Id" Class="@Ui.Tr">
+                        <TableCell Class="py-2 pl-3.5 pr-2">
+                            <Button Variant="ButtonVariant.Secondary" title="点击复制 ID" @onclick="() => Store.CopyText(s.Id)"
+                                    Class="h-auto gap-1 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-800 shadow-none hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700">
+                                <text>@s.Id</text>
+                                <Icon Document="@LucideIcons.Copy" Class="size-2.5 text-zinc-400" />
+                            </Button>
+                        </TableCell>
+                        <TableCell Class="@Ui.TdMono whitespace-nowrap">@s.Time</TableCell>
+                        <TableCell Class="@Ui.TdMono">@s.Repo</TableCell>
+                        <TableCell Class="px-2 py-2 font-mono text-[11px]">@s.Host</TableCell>
+                        <TableCell Class="@Ui.TdMono max-w-[220px] truncate" title="@JoinPaths(s)">@JoinPaths(s)</TableCell>
+                        <TableCell Class="px-2 py-2">
+                            <div class="flex gap-1 whitespace-nowrap">
+                                @foreach (var tag in s.Tags)
+                                {
+                                    <Badge @key="tag" Variant="BadgeVariant.Outline" Class="@Ui.Tag">@tag</Badge>
+                                }
+                            </div>
+                        </TableCell>
+                        <TableCell Class="px-2 py-2 text-right font-mono text-[11px]">@s.Size</TableCell>
+                        <TableCell Class="whitespace-nowrap py-2 pl-2 pr-3.5 text-right">
+                            <div class="inline-flex items-center gap-1">
+                                <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutlineXs" @onclick="() => Store.OpenExplorer(s.Id)">浏览文件</Button>
+                                <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutlineXs" @onclick="() => Store.OpenRestore(s.Id, RootPath)">恢复</Button>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconXs" title="移除快照 (Forget)" aria-label="移除快照 (Forget)"
+                                        Class="size-6 rounded border-zinc-200 bg-transparent text-zinc-400 shadow-none hover:border-rose-200 hover:bg-transparent hover:text-rose-600 dark:border-zinc-700 dark:bg-transparent dark:hover:border-rose-800"
+                                        @onclick="() => Store.ForgetSnapshot(s.Id)">
+                                    <Icon Document="@AppIcons.Trash2" Class="size-3.5" />
+                                </Button>
+                            </div>
+                        </TableCell>
+                    </TableRow>
+                }
+            </TableBody>
+        </Table>
+    </div>
+</div>
+
+@code {
+    public AppStore Store { get; set; } = null!;
+
+    const string RootPath = "/";
+
+    static string JoinPaths(Snapshot s) => string.Join(", ", s.Paths);
+}

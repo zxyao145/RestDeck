@@ -1,0 +1,10 @@
+@import "tailwindcss";
+
+/* The design toggles a .dark class on <html>; in AwAUI ShadcnTheme.SetDark sets data-aw-theme on the root,
+   which also reaches dialogs and sheets rendered in portals. */
+@custom-variant dark (&:is(.dark *, :root[data-aw-theme=dark] *));
+
+@theme inline {
+  --font-sans: "Inter", "PingFang SC", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}

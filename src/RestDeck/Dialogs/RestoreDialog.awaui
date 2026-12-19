@@ -1,0 +1,71 @@
+@* Restore dialog: include paths, target, overwrite policy, dry-run, CLI preview. *@
+<Dialog Open="@(Store.Restore.Value is not null)" OnOpenChange="OnOpenChange">
+    <DialogContent Class="max-w-lg gap-0 overflow-hidden p-0 sm:max-w-lg">
+        @if (Store.Restore.Value is { } d)
+        {
+            <div class="@Ui.DialogHeader">
+                <DialogTitle Class="text-sm font-semibold">恢复快照数据 (Restore)</DialogTitle>
+            </div>
+
+            <div class="flex flex-col gap-3.5 p-4 text-xs">
+                <div class="flex items-center justify-between rounded border border-zinc-200 bg-zinc-50 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-950">
+                    <text class="text-zinc-500">源快照 ID</text>
+                    <text class="font-mono font-semibold text-zinc-900 dark:text-zinc-100">@d.SnapshotId</text>
+                </div>
+
+                <div>
+                    <Label For="restore-include" Class="@Ui.FieldLabel">包含路径 (--include)</Label>
+                    <Input Id="restore-include" Value="@d.Include" ValueChanged="SetInclude" Class="@Ui.Input" />
+                </div>
+
+                <div>
+                    <Label For="restore-target" Class="@Ui.FieldLabel">恢复目标目录 (--target)</Label>
+                    <Input Id="restore-target" Value="@d.Target" ValueChanged="SetTarget" Class="@Ui.Input" />
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <Label Class="@Ui.FieldLabel">覆盖策略 (--overwrite)</Label>
+                        <NativeSelect Value="@d.Overwrite" ValueChanged="SetOverwrite" WrapperClass="w-full" Class="@Ui.Select">
+                            <NativeSelectOption Value="always">always (总是覆盖)</NativeSelectOption>
+                            <NativeSelectOption Value="if-newer">if-newer (仅更新时覆盖)</NativeSelectOption>
+                            <NativeSelectOption Value="never">never (跳过已存在文件)</NativeSelectOption>
+                        </NativeSelect>
+                    </div>
+                    <div class="flex items-end pb-1.5">
+                        <div class="flex items-center gap-2">
+                            <Checkbox Id="restore-dryrun" Checked="@d.DryRun" CheckedChanged="SetDryRun" />
+                            <Label For="restore-dryrun" Class="text-xs font-normal text-zinc-700 dark:text-zinc-300">仅演练 (--dry-run)</Label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="@Ui.CliBox">
+                    <text class="@Ui.CliCaption mb-1">等效 CLI 命令</text>
+                    <text class="@Ui.CliText">@AppStore.RestorePreview(d)</text>
+                </div>
+            </div>
+
+            <div class="@Ui.DialogFooter">
+                <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutline" @onclick="Close">取消</Button>
+                <Button Class="@Ui.BtnPrimary" @onclick="() => Store.ExecuteRestore()">开始恢复</Button>
+            </div>
+        }
+    </DialogContent>
+</Dialog>
+
+@code {
+    public AppStore Store { get; set; } = null!;
+
+    void OnOpenChange(bool open)
+    {
+        if (!open) Close();
+    }
+
+    void Close() => Store.Restore.Value = null;
+
+    void SetInclude(string v) => Store.EditRestore(x => x with { Include = v ?? string.Empty });
+    void SetTarget(string v) => Store.EditRestore(x => x with { Target = v ?? string.Empty });
+    void SetOverwrite(string v) => Store.EditRestore(x => x with { Overwrite = v ?? "always" });
+    void SetDryRun(bool v) => Store.EditRestore(x => x with { DryRun = v });
+}

@@ -1,0 +1,107 @@
+@* Add repository dialog: backend-specific fields, password, simulated connection test. *@
+<Dialog Open="@(Store.RepoEditor.Value is not null)" OnOpenChange="OnOpenChange">
+    <DialogContent Class="max-w-lg gap-0 overflow-hidden p-0 sm:max-w-lg">
+        @if (Store.RepoEditor.Value is { } d)
+        {
+            <div class="@Ui.DialogHeader">
+                <DialogTitle Class="text-sm font-semibold">添加存储仓库 (Add Repository)</DialogTitle>
+            </div>
+
+            <div class="flex flex-col gap-3 p-4 text-xs">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <Label For="repo-name" Class="@Ui.FieldLabel">仓库名称</Label>
+                        <Input Id="repo-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: b2-offsite-backup" Class="@Ui.Input" />
+                    </div>
+                    <div>
+                        <Label Class="@Ui.FieldLabel">后端类型 (Backend)</Label>
+                        <NativeSelect Value="@d.Type" ValueChanged="SetType" WrapperClass="w-full" Class="@Ui.Select">
+                            <NativeSelectOption Value="S3">S3 / Cloudflare R2 / MinIO</NativeSelectOption>
+                            <NativeSelectOption Value="SFTP">SFTP (SSH)</NativeSelectOption>
+                            <NativeSelectOption Value="REST">REST Server</NativeSelectOption>
+                            <NativeSelectOption Value="Local">Local Directory</NativeSelectOption>
+                        </NativeSelect>
+                    </div>
+                </div>
+
+                <div>
+                    <Label For="repo-uri" Class="@Ui.FieldLabel">@UriLabel(d.Type)</Label>
+                    <Input Id="repo-uri" Value="@d.Uri" ValueChanged="SetUri" Class="@Ui.Input" />
+                </div>
+
+                @if (d.Type == "S3")
+                {
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <Label For="repo-ak" Class="@Ui.FieldLabel">Access Key ID</Label>
+                            <Input Id="repo-ak" Value="@d.AccessKeyId" ValueChanged="SetAccessKey" Class="@Ui.Input" />
+                        </div>
+                        <div>
+                            <Label For="repo-sk" Class="@Ui.FieldLabel">Secret Access Key</Label>
+                            <Input Id="repo-sk" InputType="password" IsSensitive="true" Value="@d.SecretAccessKey" ValueChanged="SetSecret" Class="@Ui.Input" />
+                        </div>
+                    </div>
+                }
+                else if (d.Type == "SFTP")
+                {
+                    <div>
+                        <Label For="repo-ssh" Class="@Ui.FieldLabel">SSH 私钥路径 (可选)</Label>
+                        <Input Id="repo-ssh" Value="@d.SshKeyPath" ValueChanged="SetSshKey" Class="@Ui.Input" />
+                    </div>
+                }
+
+                <div>
+                    <Label For="repo-pass" Class="@Ui.FieldLabel">仓库加密密码 (RESTIC_PASSWORD)</Label>
+                    <Input Id="repo-pass" InputType="password" IsSensitive="true" Value="@d.Password" ValueChanged="SetPassword" Class="@Ui.Input" />
+                </div>
+
+                @if (d.Test == RepoTestState.Testing)
+                {
+                    <text class="rounded bg-zinc-100 px-2.5 py-1.5 font-mono text-[11px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">正在探测存储后端连通性...</text>
+                }
+                else if (d.Test == RepoTestState.Ok)
+                {
+                    <text class="rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 font-mono text-[11px] text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400">✓ 连接成功 (RTT 24ms) · 检测到有效 Restic Repository v2</text>
+                }
+            </div>
+
+            <div class="@Ui.DialogFooterSplit">
+                <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutline" @onclick="() => Store.TestRepoConnection()">
+                    <Icon Document="@AppIcons.Plug" Class="size-3.5" />
+                    <text>测试连接</text>
+                </Button>
+                <div class="flex gap-2">
+                    <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutline" @onclick="Close">取消</Button>
+                    <Button Class="@Ui.BtnPrimary" @onclick="() => Store.SaveNewRepo()">初始化并保存</Button>
+                </div>
+            </div>
+        }
+    </DialogContent>
+</Dialog>
+
+@code {
+    public AppStore Store { get; set; } = null!;
+
+    static string UriLabel(string type) => type switch
+    {
+        "SFTP" => "SFTP URI",
+        "REST" => "REST Server URL",
+        "Local" => "本地目录路径",
+        _ => "Endpoint & Bucket URI",
+    };
+
+    void OnOpenChange(bool open)
+    {
+        if (!open) Close();
+    }
+
+    void Close() => Store.RepoEditor.Value = null;
+
+    void SetName(string v) => Store.EditRepo(x => x with { Name = v ?? string.Empty });
+    void SetType(string v) => Store.SetRepoType(v ?? "S3");
+    void SetUri(string v) => Store.EditRepo(x => x with { Uri = v ?? string.Empty });
+    void SetAccessKey(string v) => Store.EditRepo(x => x with { AccessKeyId = v ?? string.Empty });
+    void SetSecret(string v) => Store.EditRepo(x => x with { SecretAccessKey = v ?? string.Empty });
+    void SetSshKey(string v) => Store.EditRepo(x => x with { SshKeyPath = v ?? string.Empty });
+    void SetPassword(string v) => Store.EditRepo(x => x with { Password = v ?? string.Empty });
+}

@@ -1,0 +1,85 @@
+@* Global exclude rules page: one rule list merged in front of every plan's own excludes. *@
+@{
+    string text = Store.GlobalExcludesText();
+    var lines = ResticCli.SplitLines(text);
+    int count = ResticCli.ExcludeRules(lines).Count;
+    bool dirty = Store.GlobalExcludesDirty();
+}
+<div class="mx-auto flex h-full min-h-[420px] max-w-[1400px] flex-col gap-3">
+    <div class="flex items-center justify-between">
+        <text class="text-xs text-zinc-500">对所有备份计划生效，执行时与计划自己的排除规则合并</text>
+        <div class="flex items-center gap-2">
+            @if (dirty)
+            {
+                <text class="text-[11px] text-amber-600 dark:text-amber-400">有未保存的修改</text>
+            }
+            <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutline" Disabled="@(!dirty)" @onclick="() => Store.DiscardGlobalExcludes()">撤销修改</Button>
+            <Button Class="@Ui.BtnPrimary" Disabled="@(!dirty)" @onclick="() => Store.SaveGlobalExcludes()">保存</Button>
+        </div>
+    </div>
+
+    <div class="flex min-h-0 flex-1 flex-row gap-3">
+        <div class="@Ui.Card flex min-w-0 flex-1 flex-col overflow-hidden">
+            <div class="flex items-center justify-between border-b border-zinc-200 px-3.5 py-2.5 dark:border-zinc-800">
+                <Label For="global-excludes" Class="text-xs font-semibold">规则 (每行一条)</Label>
+                <text class="text-[11px] text-zinc-400 tabular-nums">@(count + " 条")</text>
+            </div>
+            <Textarea Id="global-excludes" Value="@text" ValueChanged="Edit" Placeholder="@Placeholder"
+                      Class="min-h-0 flex-1 resize-none rounded-none border-0 bg-transparent px-3.5 py-2.5 font-mono text-xs leading-relaxed shadow-none field-sizing-fixed focus-visible:ring-0 md:text-xs dark:bg-transparent" />
+        </div>
+
+        <div class="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto">
+            <div class="@Ui.Card flex flex-col gap-1.5 p-3.5 text-[11px] text-zinc-600 dark:text-zinc-400">
+                <text class="mb-0.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">合并方式</text>
+                <text>最终规则 = 全局规则 + 计划规则，全局在前，重复的规则只保留后一条。</text>
+                <text>restic 以最后一条匹配的规则为准，计划里写 !pattern 可以放行全局排除的内容。</text>
+                <text>目录一旦被排除，其中的文件无法再用 ! 放行。</text>
+            </div>
+
+            <div class="@Ui.Card flex flex-col gap-1.5 p-3.5 text-[11px] text-zinc-600 dark:text-zinc-400">
+                <text class="mb-0.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">写法</text>
+                @foreach (var (pattern, meaning) in Syntax)
+                {
+                    <div @key="pattern" class="flex items-start gap-2">
+                        <text class="w-20 shrink-0 font-mono text-zinc-900 dark:text-zinc-200">@pattern</text>
+                        <text>@meaning</text>
+                    </div>
+                }
+            </div>
+
+            <div class="@Ui.Card flex flex-col p-3.5 text-[11px]">
+                <text class="mb-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">合并结果 (按当前内容)</text>
+                @foreach (var p in Store.Plans.Value)
+                {
+                    var merged = ResticCli.MergeExcludes(lines, p.Excludes);
+                    <div @key="p.Id" class="flex items-center justify-between gap-2 border-t border-zinc-100 py-1.5 dark:border-zinc-800">
+                        <text class="truncate font-mono text-zinc-800 dark:text-zinc-200">@p.Name</text>
+                        <text class="shrink-0 text-zinc-500 tabular-nums">@MergeSummary(p.Excludes, count, merged)</text>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    public AppStore Store { get; set; } = null!;
+
+    const string Placeholder = "# 对所有备份计划生效\n.DS_Store\nThumbs.db\n*.swp\nnode_modules";
+
+    static readonly (string Pattern, string Meaning)[] Syntax =
+    [
+        ("# 注释", "整行忽略"),
+        ("!pattern", "取消前面规则的排除"),
+        ("* / **", "* 不跨目录，** 匹配任意层级"),
+        ("/var/tmp", "以 / 开头是从根目录开始的绝对路径"),
+        ("cache", "不以 / 开头，匹配任意层级的同名路径段"),
+        ("build/", "结尾的 / 会被忽略"),
+        ("$HOME/x", "展开环境变量，不展开 ~"),
+    ];
+
+    static string MergeSummary(IReadOnlyList<string> planLines, int global, IReadOnlyList<string> merged) =>
+        $"计划 {ResticCli.ExcludeRules(planLines).Count} + 全局 {global} → {merged.Count} 条";
+
+    void Edit(string v) => Store.EditGlobalExcludes(v ?? string.Empty);
+}

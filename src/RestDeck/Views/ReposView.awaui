@@ -1,0 +1,75 @@
+@* VIEW 4: Repositories — backend cards with lock state, dedup stats, check / prune / unlock. *@
+<div class="mx-auto flex max-w-[1400px] flex-col gap-3">
+    <div class="flex items-center justify-between">
+        <text class="text-xs text-zinc-500">管理 S3 / R2、SFTP、REST Server 与本地存储仓库，支持一键校验与解锁</text>
+        <Button Class="@Ui.BtnPrimary" @onclick="() => Store.OpenRepoEditor()">
+            <Icon Document="@LucideIcons.Plus" Class="size-3.5" />
+            <text>添加仓库</text>
+        </Button>
+    </div>
+
+    <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        @foreach (var r in Store.FilteredRepos())
+        {
+            <div @key="r.Id" class="@Ui.Card flex flex-col justify-between gap-3 p-4">
+                <div class="flex flex-col gap-2">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2">
+                            <text class="font-mono text-sm font-semibold">@r.Name</text>
+                            <Badge Variant="BadgeVariant.Outline" Class="rounded border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-medium dark:border-zinc-700 dark:bg-zinc-800">@r.Type</Badge>
+                        </div>
+                        @if (r.Locked)
+                        {
+                            <Badge Variant="BadgeVariant.Outline" Class="@Ui.StatusLocked">
+                                <Icon Document="@AppIcons.Lock" Class="size-2.5" />
+                                <text>已锁定 (Locked)</text>
+                            </Badge>
+                        }
+                        else
+                        {
+                            <Badge Variant="BadgeVariant.Outline" Class="@Ui.StatusReady">
+                                <Icon Document="@AppIcons.Unlock" Class="size-2.5" />
+                                <text>就绪</text>
+                            </Badge>
+                        }
+                    </div>
+
+                    <text class="truncate rounded border border-zinc-200/70 bg-zinc-50 px-2.5 py-1.5 font-mono text-[11px] text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950" title="@r.Uri">@r.Uri</text>
+
+                    <div class="grid grid-cols-3 gap-2 pt-1 text-[11px] tabular-nums">
+                        <div>
+                            <text class="text-[10px] text-zinc-400">去重后体积</text>
+                            <text class="font-semibold">@Ui.Num(r.DedupSizeGB) GB <span class="font-normal text-emerald-600 dark:text-emerald-400">(@Ui.Num(r.DedupRatio)%)</span></text>
+                        </div>
+                        <div>
+                            <text class="text-[10px] text-zinc-400">加密与压缩</text>
+                            <text class="font-mono text-[10px]">AES-256 · @r.Compression</text>
+                        </div>
+                        <div>
+                            <text class="text-[10px] text-zinc-400">上次校验</text>
+                            <text>@r.LastCheck</text>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-2 border-t border-zinc-100 pt-2.5 dark:border-zinc-800">
+                    <text class="text-[11px] text-zinc-500 tabular-nums">@r.SnapshotsCount 个快照</text>
+                    <div class="flex items-center gap-1.5">
+                        <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutlineXs" @onclick="() => Store.RunJob(CheckType, CheckName, r.Id)">Check 校验</Button>
+                        <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutlineXs" @onclick="() => Store.RunJob(PruneType, PruneName, r.Id)">Prune 清理</Button>
+                        <Button Variant="ButtonVariant.Outline" Class="@(r.Locked ? Ui.BtnOutlineXsWarn : Ui.BtnOutlineXs)" @onclick="() => Store.UnlockRepo(r.Id)">Unlock 解锁</Button>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    public AppStore Store { get; set; } = null!;
+
+    const string CheckType = "check";
+    const string CheckName = "Repository Check";
+    const string PruneType = "prune";
+    const string PruneName = "Repository Prune";
+}

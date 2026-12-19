@@ -1,0 +1,124 @@
+@* Right-side drawer: browse a snapshot's tree, tick files/dirs, hand the selection to the restore dialog. *@
+@{
+    var e = Store.Explorer.Value;
+    var snap = e is null ? null : Store.Snapshots.Value.FirstOrDefault(s => s.Id == e.SnapshotId);
+}
+<Sheet Open="@(e is not null)" OnOpenChange="OnOpenChange">
+    <SheetContent Side="Side.Right" Class="w-full max-w-3xl gap-0 p-0 sm:max-w-3xl">
+        @if (e is not null && snap is not null)
+        {
+            var items = AppStore.ListDir(e.CurrentPath);
+            bool allSelected = items.Count > 0 && items.All(i => e.Selected.Contains(ResticCli.ChildPath(e.CurrentPath, i.Name)));
+
+            <div class="flex items-center justify-between border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <SheetTitle Class="text-sm font-semibold">快照文件浏览器</SheetTitle>
+                        <Badge Variant="BadgeVariant.Outline" Class="rounded border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] font-normal text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">@snap.Id</Badge>
+                    </div>
+                    <text class="mt-0.5 font-mono text-[11px] text-zinc-500">@snap.Repo · @snap.Host · @snap.Time</text>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50 px-4 py-2 dark:border-zinc-800 dark:bg-zinc-950">
+                <div class="flex items-center gap-1 overflow-x-auto font-mono text-xs">
+                    @foreach (var crumb in ResticCli.Breadcrumbs(e.CurrentPath))
+                    {
+                        @if (crumb.Path != RootPath)
+                        {
+                            <text @key="crumb.Path + Sep" class="text-zinc-400">/</text>
+                        }
+                        <Button @key="crumb.Path" Variant="ButtonVariant.Link" Class="@(crumb.Path == RootPath ? CrumbRoot : Crumb)" @onclick="() => Store.NavigateExplorer(crumb.Path)">@crumb.Label</Button>
+                    }
+                </div>
+                <text class="shrink-0 text-[11px] text-zinc-500 tabular-nums">已选 @e.Selected.Count 项</text>
+            </div>
+
+            <div class="min-h-0 flex-1 overflow-y-auto">
+                <Table Class="text-xs">
+                    <TableHeader>
+                        <TableRow Class="@Ui.TableHeadRow">
+                            <TableHead Class="@Ui.Th w-8 pl-4"><Checkbox Checked="@allSelected" CheckedChanged="SelectAll" aria-label="全选" /></TableHead>
+                            <TableHead Class="@Ui.Th uppercase">名称</TableHead>
+                            <TableHead Class="@Ui.Th w-24 uppercase">权限</TableHead>
+                            <TableHead Class="@Ui.Th w-24 text-right uppercase">大小</TableHead>
+                            <TableHead Class="@Ui.Th w-36 pr-4 text-right uppercase">修改时间</TableHead>
+                        </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                        @if (e.CurrentPath != RootPath)
+                        {
+                            string parent = ResticCli.ParentPath(e.CurrentPath);
+                            <TableRow @key="ParentKey" Class="@Ui.Tr cursor-pointer" @onclick="() => Store.NavigateExplorer(parent)">
+                                <TableCell Class="py-2 pl-4 pr-2"></TableCell>
+                                <TableCell Class="px-2 py-2 font-mono text-zinc-500">
+                                    <div class="flex items-center gap-2">
+                                        <Icon Document="@AppIcons.CornerLeftUp" Class="size-3.5" />
+                                        <text>..</text>
+                                    </div>
+                                </TableCell>
+                                <TableCell ColSpan="3"></TableCell>
+                            </TableRow>
+                        }
+                        @foreach (var item in items)
+                        {
+                            string full = ResticCli.ChildPath(e.CurrentPath, item.Name);
+                            <TableRow @key="full" Class="@Ui.Tr">
+                                <TableCell Class="py-2 pl-4 pr-2">
+                                    <Checkbox Checked="@e.Selected.Contains(full)" CheckedChanged="v => Store.ToggleExplorerItem(full, v)" aria-label="@item.Name" />
+                                </TableCell>
+                                <TableCell Class="px-2 py-2 font-mono">
+                                    @if (item.IsDir)
+                                    {
+                                        <Button Variant="ButtonVariant.Link" Class="h-auto gap-2 p-0 font-mono text-xs font-medium text-zinc-900 has-[>svg]:px-0 dark:text-zinc-100" @onclick="() => Store.NavigateExplorer(full)">
+                                            <Icon Document="@AppIcons.FolderTinted" Class="size-3.5 text-blue-500" />
+                                            <text>@(item.Name + "/")</text>
+                                        </Button>
+                                    }
+                                    else
+                                    {
+                                        <div class="flex items-center gap-2 text-zinc-700 dark:text-zinc-300">
+                                            <Icon Document="@AppIcons.FileText" Class="size-3.5 text-zinc-400" />
+                                            <text>@item.Name</text>
+                                        </div>
+                                    }
+                                </TableCell>
+                                <TableCell Class="px-2 py-2 font-mono text-[11px] text-zinc-400">@item.Perm</TableCell>
+                                <TableCell Class="px-2 py-2 text-right font-mono text-[11px] text-zinc-500 tabular-nums">@item.Size</TableCell>
+                                <TableCell Class="py-2 pl-2 pr-4 text-right font-mono text-[11px] text-zinc-400 tabular-nums">@item.MTime</TableCell>
+                            </TableRow>
+                        }
+                    </TableBody>
+                </Table>
+            </div>
+
+            <div class="@Ui.DialogFooterSplit">
+                <text class="font-mono text-[11px] text-zinc-500">restic ls --long @snap.Id</text>
+                <div class="flex items-center gap-2">
+                    <Button Variant="ButtonVariant.Outline" Class="@Ui.BtnOutline" @onclick="() => Store.CloseExplorer()">关闭</Button>
+                    <Button Class="@Ui.BtnPrimary" @onclick="() => Store.OpenRestoreFromExplorer()">
+                        <Icon Document="@AppIcons.RotateCcw" Class="size-3.5" />
+                        <text>恢复选中项 (Restore)</text>
+                    </Button>
+                </div>
+            </div>
+        }
+    </SheetContent>
+</Sheet>
+
+@code {
+    public AppStore Store { get; set; } = null!;
+
+    const string RootPath = "/";
+    const string Sep = "#sep";
+    const string ParentKey = "..";
+    const string CrumbRoot = "h-auto p-0 font-mono text-xs font-semibold text-zinc-600 dark:text-zinc-300";
+    const string Crumb = "h-auto p-0 font-mono text-xs font-normal text-zinc-700 dark:text-zinc-200";
+
+    void OnOpenChange(bool open)
+    {
+        if (!open) Store.CloseExplorer();
+    }
+
+    void SelectAll(bool value) => Store.ToggleExplorerSelectAll(value);
+}

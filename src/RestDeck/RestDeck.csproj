@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ResticUI desktop console: AwAUI Shadcn + Tailwind v4 + Lucide -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>RestDeck</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUIVersion>0.2.26</AwAUIVersion>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <AwAUIDesktopRuntime Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</AwAUIDesktopRuntime>
+    <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">win</AwAUIDesktopRuntime>
+    <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">osx</AwAUIDesktopRuntime>
+    <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">linux</AwAUIDesktopRuntime>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AwAUI" Version="$(AwAUIVersion)" />
+    <PackageReference Include="AwAUI.Markup" Version="$(AwAUIVersion)" />
+    <PackageReference Include="AwAUI.Shadcn" Version="$(AwAUIVersion)" />
+    <PackageReference Include="AwAUI.Tailwind" Version="$(AwAUIVersion)" />
+    <PackageReference Include="AwAUI.Icons.Lucide" Version="$(AwAUIVersion)" />
+    <PackageReference Include="AwAUI.DevTools" Version="$(AwAUIVersion)" />
+    <!-- AwAUI.Markup's .awaui source generator targets Roslyn 5.12 (the .NET 11 SDK compiler);
+         this package lets the .NET 10 SDK build with that compiler. -->
+    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="5.12.0" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Desktop.Windows" Version="$(AwAUIVersion)"
+                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('win'))" />
+    <PackageReference Include="AwAUI.Desktop.macOS" Version="$(AwAUIVersion)"
+                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('osx'))" />
+    <PackageReference Include="AwAUI.Desktop.Linux" Version="$(AwAUIVersion)"
+                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('linux'))" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AwAUITailwindStylesheet Include="Styles/app.css" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Fonts/*.ttf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

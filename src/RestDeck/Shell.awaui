@@ -1,0 +1,61 @@
+@* App shell: 220px sidebar + 48px header + live job banner + scrollable view, plus dialogs/sheet/toasts. *@
+<div class="flex h-full w-full overflow-hidden bg-[#fafafa] font-sans text-[13px] text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <AppSidebar Store="@Store" OnToggleTheme="ToggleTheme" />
+
+    <div class="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        <AppHeader Store="@Store" />
+        <JobBanner Store="@Store" />
+
+        <div class="min-h-0 flex-1 overflow-y-auto p-4">
+            @switch (Store.CurrentView.Value)
+            {
+                case ViewIds.Plans:
+                    <PlansView Store="@Store" />
+                    break;
+                case ViewIds.Snapshots:
+                    <SnapshotsView Store="@Store" />
+                    break;
+                case ViewIds.Repos:
+                    <ReposView Store="@Store" />
+                    break;
+                case ViewIds.Tasks:
+                    <TasksView Store="@Store" />
+                    break;
+                case ViewIds.Excludes:
+                    <GlobalExcludesView Store="@Store" />
+                    break;
+                default:
+                    <OverviewView Store="@Store" />
+                    break;
+            }
+        </div>
+    </div>
+</div>
+
+<PlanDialog Store="@Store" />
+<ExplorerSheet Store="@Store" />
+<RestoreDialog Store="@Store" />
+<RepoDialog Store="@Store" />
+<Toaster Store="@Store.Toasts" Position="ToasterPosition.BottomRight" />
+
+@code {
+    public AppStore Store { get; set; } = null!;
+
+    protected override void OnMount()
+    {
+        if (Root is not { } root) return;
+        Store.Scheduler = (delay, callback) => (root.Clock ?? throw new InvalidOperationException("UI clock unavailable")).Schedule(delay, callback);
+        Store.ClipboardWriter = text =>
+        {
+            if (root.Input.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(text);
+        };
+        ShadcnTheme.SetBaseColor(root, ShadcnBaseColor.Zinc);
+        ShadcnTheme.SetDark(root, Store.Dark.Peek());
+    }
+
+    void ToggleTheme()
+    {
+        Store.Dark.Value = !Store.Dark.Peek();
+        if (Root is { } root) ShadcnTheme.SetDark(root, Store.Dark.Peek());
+    }
+}
