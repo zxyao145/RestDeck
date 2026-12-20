@@ -21,7 +21,8 @@ public sealed class DemoResticRunner : IResticRunner
 
     public bool IsAvailable => true;
 
-    public Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, CancellationToken cancel = default)
+    public Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
+        CancellationToken cancel = default)
     {
         var args = Subcommand(call.Args);
         string stdout = args.Count == 0 ? "" : args[0] switch

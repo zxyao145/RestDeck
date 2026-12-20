@@ -172,6 +172,35 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [RequiresResticFact]
+    public async Task Dry_run_reports_sizes_and_saves_nothing()
+    {
+        string configDir = Path.Combine(_tmp, "cfg"), repoDir = Path.Combine(_tmp, "repo");
+        string src = Path.Combine(_tmp, "src");
+        Directory.CreateDirectory(src);
+        File.WriteAllText(Path.Combine(src, "a.txt"), "previewed, never saved");
+
+        var s = await StartWithRepo(configDir, repoDir, Plan("plan-a", src, keepLast: 1));
+        await _ui.Run(() => Assert.True(s.DryRunPlan("plan-a")));
+        await (await _ui.Run(s.WhenIdle)).WaitAsync(Timeout);
+        await _ui.Run(() =>
+        {
+            var run = s.Tasks.Value[0];
+            Assert.True(run.Status == JobStatus.Success, run.Logs);
+            Assert.Equal(("backup --dry-run", (string?)null), (run.Type, run.PlanId));
+            Assert.Contains("Would add to the repository:", run.Logs);
+            Assert.DoesNotContain("saved", run.Logs); // restic 0.20 reports a snapshot id for a dry run too
+            Assert.DoesNotContain("forget", run.Command);
+            Assert.True(run.Stats.ProcessedBytes > 0);
+        });
+
+        var repo = Local with { Uri = repoDir };
+        var list = await _runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "snapshots", "--json", "--no-lock"), repo);
+        Assert.Equal(0, list.ExitCode);
+        Assert.Equal("[]", list.Stdout.Trim());
+        Assert.Null(_ui.Error);
+    }
+
+    [RequiresResticFact]
     public async Task Explorer_selection_restores_names_with_commas_and_brackets_exactly()
     {
         string configDir = Path.Combine(_tmp, "cfg"), repoDir = Path.Combine(_tmp, "repo"), outDir = Path.Combine(_tmp, "out");
@@ -307,9 +336,10 @@ public sealed class EndToEndTests : IAsyncLifetime
 
         public bool IsAvailable => inner.IsAvailable;
 
-        public Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, CancellationToken cancel = default)
+        public Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
+            CancellationToken cancel = default)
         {
-            var task = inner.RunAsync(call, repo, onStdoutLine, cancel);
+            var task = inner.RunAsync(call, repo, onStdoutLine, onStderrLine, cancel);
             lock (_calls) _calls.Add(task);
             return task;
         }

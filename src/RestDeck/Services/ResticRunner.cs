@@ -14,7 +14,13 @@ public sealed record ResticResult(int ExitCode, string Stdout, string Stderr);
 public interface IResticRunner
 {
     bool IsAvailable { get; }
-    Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, CancellationToken cancel = default);
+
+    /// <summary>
+    /// Runs restic and returns its exit code and output. A stream with a line callback is handed over line by line as restic
+    /// writes it and is left out of the result; the stderr result then holds only RestDeck's own notes.
+    /// </summary>
+    Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
+        CancellationToken cancel = default);
 }
 
 public static class ResticExit
@@ -55,7 +61,8 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
 
     public bool IsAvailable => Resolve() is not null;
 
-    public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, CancellationToken cancel = default)
+    public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
+        CancellationToken cancel = default)
     {
         var exe = Resolve();
         if (exe is null) return new ResticResult(127, "", NotFound);
@@ -90,17 +97,23 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
         var stdout = onStdoutLine is null ? new StringBuilder() : null;
         var stderr = new Queue<string>();
         bool forceKilled = false;
-        Exception? callbackError = null;
+        Exception? callbackError = null; // the first callback failure, from either stream
+
+        // After a callback fails, the stream is still drained so restic never blocks on a full pipe.
+        void Deliver(Action<string> callback, string line)
+        {
+            if (Volatile.Read(ref callbackError) is not null) return;
+            try { callback(line); }
+            catch (Exception e) { Interlocked.CompareExchange(ref callbackError, e, null); }
+        }
 
         var outTask = Task.Run(async () =>
         {
             string? line;
             while ((line = await proc.StandardOutput.ReadLineAsync()) is not null)
             {
-                if (onStdoutLine is null) { stdout!.AppendLine(line); continue; }
-                if (callbackError is not null) continue; // keep draining so restic never blocks on a full pipe
-                try { onStdoutLine(line); }
-                catch (Exception e) { callbackError = e; }
+                if (onStdoutLine is null) stdout!.AppendLine(line);
+                else Deliver(onStdoutLine, line);
             }
         });
         var errTask = Task.Run(async () =>
@@ -108,6 +121,11 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
             string? line;
             while ((line = await proc.StandardError.ReadLineAsync()) is not null)
             {
+                if (onStderrLine is not null)
+                {
+                    Deliver(onStderrLine, line);
+                    continue;
+                }
                 lock (stderr)
                 {
                     stderr.Enqueue(line);

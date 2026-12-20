@@ -10,11 +10,20 @@ using RestDeck.Services;
 
 // Usage: RestDeck.Preview <out-dir> [scene ...]
 // scene = <view>[+dark][+globals][+draft][+missing][+plan|+explorer|+restore|+repo|+confirm|+job]   e.g. overview  plans+dark  snapshots+explorer
+//       | icon   the 1024 px window/Dock icon (AppIcons.LogoBitmap), used by CI for the macOS app bundle
 string outDir = args.Length > 0 ? args[0] : "preview";
 string[] scenes = args.Length > 1 ? args[1..] : ["overview", "plans", "snapshots", "repos", "tasks"];
 
 foreach (var scene in scenes)
 {
+    if (scene == "icon")
+    {
+        string iconPath = Path.GetFullPath(Path.Combine(outDir, "icon.png"));
+        Directory.CreateDirectory(outDir);
+        using (var icon = AppIcons.LogoBitmap(1024)) PngCodec.Save(icon, iconPath);
+        Console.WriteLine(iconPath);
+        continue;
+    }
     var parts = scene.Split('+');
     var store = new AppStore(new MemoryConfigStore(MockData.Config(), MockData.Tasks()), new DemoResticRunner());
     store.CurrentView.Value = parts[0];

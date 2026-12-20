@@ -51,11 +51,17 @@ public static class Fmt
         return new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local));
     }
 
+    /// <summary>
+    /// Never throws: restic's seconds_remaining (elapsed / done × remaining) can be far past TimeSpan's range, so this
+    /// does not go through TimeSpan.
+    /// </summary>
     public static string Eta(double seconds)
     {
-        var t = TimeSpan.FromSeconds(Math.Max(0, seconds));
-        return t.TotalHours >= 1
-            ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}"
-            : $"{t.Minutes:00}:{t.Seconds:00}";
+        double total = Math.Floor(Math.Max(0, seconds));
+        double hours = Math.Floor(total / 3600);
+        int minutes = (int)(total % 3600 / 60), secs = (int)(total % 60);
+        return hours >= 1
+            ? $"{hours.ToString("0", Inv)}:{minutes:00}:{secs:00}"
+            : $"{minutes:00}:{secs:00}";
     }
 }

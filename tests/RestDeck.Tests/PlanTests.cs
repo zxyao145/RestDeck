@@ -209,6 +209,62 @@ public class PlanTests
     }
 
     [Fact]
+    public async Task Dry_run_backs_up_with_dry_run_and_never_forgets()
+    {
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs", keep: new Retention(5, 7, 0, 0))]);
+        runner.Respond = _ => new FakeReply(Lines: [DryRunSummaryLine]);
+
+        Assert.True(s.DryRunPlan("p1"));
+        await s.WhenIdle();
+
+        var backup = Assert.Single(JobCalls(runner));
+        Assert.Equal("backup", backup.Args[2]);
+        Assert.Contains("--dry-run", backup.Args);
+        Assert.Equal("restdeck-plan=p1", After(backup, "--tag"));
+
+        var t = Assert.Single(s.Tasks.Value);
+        Assert.Equal(("backup --dry-run", (string?)null, "docs", "r1", JobStatus.Success), (t.Type, t.PlanId, t.Plan, t.Repo, t.Status));
+        Assert.Equal(backup.Display, t.Command);
+        Assert.Contains("Would add to the repository: 5.96 GiB", t.Logs);
+        Assert.DoesNotContain("saved", t.Logs); // restic reports a snapshot id for a dry run too
+        Assert.Equal(12369159991, t.Stats.ProcessedBytes);
+    }
+
+    [Fact]
+    public async Task Dry_run_is_not_a_run_of_the_plan()
+    {
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs")]);
+        runner.Respond = c => c.Args.Contains("--dry-run") ? new FakeReply(Lines: [DryRunSummaryLine])
+            : c.Args.Contains("backup") ? new FakeReply(Lines: [SummaryLine]) : new FakeReply();
+        runner.Hold = true;
+
+        Assert.True(s.DryRunPlan("p1"));
+        Assert.True(s.RunPlan("p1", scheduled: true)); // a scheduled run queues behind the dry run instead of being skipped as a duplicate
+        Assert.Equal(1, s.QueueLength.Value);
+        for (int i = 0; i < 3; i++) runner.Release(); // dry-run backup, backup, forget
+        await s.WhenIdle();
+
+        Assert.Equal(["backup --dry-run", "backup"], s.Tasks.Value.Reverse().Select(t => t.Type));
+        var p1 = s.Plans.Value.Single();
+        Assert.Equal(("ok", "刚刚"), (p1.Status, p1.LastRun));
+        Assert.Single(s.Overview().Chart); // the chart shows the real backup only
+    }
+
+    [Fact]
+    public async Task Dry_run_alone_leaves_the_plan_never_run()
+    {
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs")]);
+        runner.Respond = _ => new FakeReply(Lines: [DryRunSummaryLine]);
+
+        s.DryRunPlan("p1");
+        await s.WhenIdle();
+
+        var p1 = s.Plans.Value.Single();
+        Assert.Equal(("never", "从未执行"), (p1.Status, p1.LastRun));
+        Assert.Empty(s.Overview().Chart);
+    }
+
+    [Fact]
     public async Task Exit_3_skips_forget()
     {
         var (s, runner, _) = Create([R1], [Plan("p1", "docs")]);

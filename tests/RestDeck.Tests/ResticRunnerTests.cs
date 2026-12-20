@@ -73,6 +73,25 @@ public class ResticRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task Stderr_lines_reach_the_callback_while_restic_runs()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string fake = Path.Combine(_tmp, "fake", "restic");
+        string seen = Path.Combine(_tmp, "seen");
+        Touch(fake);
+        // The second line comes only after the callback has seen the first; a runner that hands stderr over at exit makes it exit 1.
+        File.WriteAllText(fake, $"#!/bin/sh\necho 'warning: one' >&2\ni=0\nwhile [ ! -f '{seen}' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done\n[ -f '{seen}' ] || exit 1\necho 'warning: two' >&2\n");
+        var lines = new List<string>();
+
+        var r = await new ProcessResticRunner(() => fake)
+            .RunAsync(new ResticCall(["x"]), Repo("r", "pw"), onStderrLine: line => { lines.Add(line); File.WriteAllText(seen, ""); })
+            .WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Equal((0, ""), (r.ExitCode, r.Stderr)); // streamed lines are not repeated in the result
+        Assert.Equal(["warning: one", "warning: two"], lines);
+    }
+
+    [Fact]
     public async Task Stdin_is_closed_so_restic_can_never_wait_on_a_prompt()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -185,7 +204,7 @@ public class ResticRunnerTests : IDisposable
             for (int i = 0; i < 300; i++) { RandomNumberGenerator.Fill(buf); fs.Write(buf); }
 
         using var cts = new CancellationTokenSource();
-        var r = await runner.RunAsync(ResticCli.Call(repoArgs, "backup", "--json", src), repo, _ => cts.Cancel(), cts.Token);
+        var r = await runner.RunAsync(ResticCli.Call(repoArgs, "backup", "--json", src), repo, _ => cts.Cancel(), cancel: cts.Token);
         Assert.Equal(ResticExit.Interrupted, r.ExitCode);
 
         var locks = await runner.RunAsync(ResticCli.Call(repoArgs, "list", "locks", "--no-lock"), repo);

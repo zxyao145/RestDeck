@@ -113,6 +113,80 @@ public class JobEngineTests
         Assert.Equal((50, "/src/b.bin", "50% · 2.5 MiB/s · ETA 01:15"), (banner[^1].Progress, banner[^1].CurrentFile, banner[^1].Stats));
     }
 
+    /// <summary>
+    /// restic 0.20 once a file grew after the scan: bytes_done passed total_bytes, percent_done is over 1, and the ETA is
+    /// elapsed / done × (total − done) with the difference wrapped around as uint64, far past TimeSpan's range.
+    /// </summary>
+    const string StatusPastTotal = """{"message_type":"status","percent_done":1.0350388851280246,"seconds_elapsed":607,"seconds_remaining":2697464141810,"bytes_done":4151000000,"total_bytes":4010477345,"current_files":["/src/c.bin"]}""";
+
+    [Fact]
+    public async Task Status_past_the_total_does_not_fail_the_backup()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(Lines: [Status50, StatusPastTotal, SummaryLine]);
+        var banner = new List<ActiveJob>();
+        s.UiPost = update => { update(); if (s.ActiveJob.Peek() is { } j) banner.Add(j); };
+
+        s.EnqueueJob(Backup(), scheduled: false);
+        await s.WhenIdle();
+
+        var t = s.Tasks.Value[0];
+        Assert.True(t.Status == JobStatus.Success, t.Logs);
+        Assert.Contains("snapshot 7cd18ce9 saved", t.Logs);
+        // Past the total, restic's ETA is meaningless and its percent overshoots: the banner drops the one and caps the other.
+        Assert.Equal((100, "100% · 6.5 MiB/s"), (banner[^1].Progress, banner[^1].Stats));
+    }
+
+    [Fact]
+    public async Task Json_run_logs_a_progress_line_every_30_seconds_of_restic_time()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(Lines:
+        [
+            """{"message_type":"status","percent_done":0.1,"seconds_elapsed":1,"seconds_remaining":9,"bytes_done":1048576,"total_bytes":10485760}""",
+            """{"message_type":"status","percent_done":0.2,"seconds_elapsed":29,"seconds_remaining":116,"bytes_done":2097152,"total_bytes":10485760}""",
+            """{"message_type":"status","percent_done":0.5,"seconds_elapsed":30,"seconds_remaining":30,"bytes_done":5242880,"total_bytes":10485760}""",
+            """{"message_type":"status","percent_done":0.6,"seconds_elapsed":45,"seconds_remaining":30,"bytes_done":6291456,"total_bytes":10485760}""",
+            """{"message_type":"status","percent_done":1,"seconds_elapsed":61,"bytes_done":10485760,"total_bytes":10485760}""",
+            SummaryLine,
+        ]);
+
+        s.EnqueueJob(Backup(), scheduled: false);
+        await s.WhenIdle();
+
+        var log = s.Tasks.Value[0].Logs.Split('\n');
+        Assert.Equal(
+            ["[00:30] 5.0 MiB / 10.0 MiB · 50% · 0.2 MiB/s · ETA 00:30", "[01:01] 10.0 MiB / 10.0 MiB · 100% · 0.2 MiB/s"],
+            log.Where(l => l.StartsWith('[')));
+        Assert.StartsWith("Files:", log[2]); // the summary follows the progress lines
+    }
+
+    [Fact]
+    public async Task Stderr_is_logged_line_by_line_with_json_errors_made_readable()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(3, Lines: [SummaryLine], ErrLines: [ErrorLine, "Warning: at least one source file could not be read"]);
+
+        s.EnqueueJob(Backup(), scheduled: false);
+        await s.WhenIdle();
+
+        var log = s.Tasks.Value[0].Logs.Split('\n');
+        Assert.Single(log, l => l == "error: /src2/secret: open src2/secret: permission denied");
+        Assert.Single(log, l => l == "Warning: at least one source file could not be read");
+    }
+
+    [Fact]
+    public async Task Text_output_of_a_job_is_logged_line_by_line()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(Lines: ["load indexes", "no errors were found"], ErrLines: ["Warning: stale lock"]);
+
+        s.RunJob("check", "Repository Check", "r1");
+        await s.WhenIdle();
+
+        Assert.Equal(["load indexes", "no errors were found", "Warning: stale lock"], s.Tasks.Value[0].Logs.Split('\n'));
+    }
+
     [Fact]
     public async Task Stopped_backup_keeps_its_last_live_size()
     {

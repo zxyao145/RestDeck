@@ -6,7 +6,9 @@ public class ResticJsonTests
 {
     internal const string StatusLine = """{"message_type":"status","percent_done":0.1168635975,"total_files":1,"total_bytes":400000000,"bytes_done":46745439,"current_files":["/big/f.bin"]}""";
     internal const string SummaryLine = """{"message_type":"summary","files_new":2,"files_changed":0,"files_unmodified":0,"dirs_new":9,"dirs_changed":0,"dirs_unmodified":0,"data_blobs":2,"tree_blobs":10,"data_added":4939,"data_added_packed":3835,"total_files_processed":2,"total_bytes_processed":12,"total_duration":0.740311208,"backup_start":"2026-12-18T23:08:46.268965-08:00","backup_end":"2026-12-18T23:08:47.009283-08:00","snapshot_id":"7cd18ce9a58dc801fba0663954304bf3ba5163574a5c06b3238767c6085890e9"}""";
-    internal const string ErrorLine = """{"message_type":"error","error":{"message":"/src2/secret: open src2/secret: permission denied"},"during":"archival","item":"/src2/secret"}""";
+    /// <remarks>restic 0.20 reports a snapshot_id even for a dry run, which saves nothing.</remarks>
+    internal const string DryRunSummaryLine = """{"message_type":"summary","files_new":147111,"files_changed":0,"files_unmodified":0,"dirs_new":37014,"dirs_changed":0,"dirs_unmodified":0,"data_blobs":76718,"tree_blobs":36634,"data_added":6398369252,"data_added_packed":4369489736,"total_files_processed":147111,"total_bytes_processed":12369159991,"total_duration":33.366211792,"backup_start":"2026-12-20T07:10:52.449536-08:00","backup_end":"2026-12-20T07:11:25.816326-08:00","snapshot_id":"cc5d969b1d03407d53d9375dcba8e79afbc885490808ee02a5ac26fde71e7c67","dry_run":true}""";
+    internal const string ErrorLine ="""{"message_type":"error","error":{"message":"/src2/secret: open src2/secret: permission denied"},"during":"archival","item":"/src2/secret"}""";
     internal const string ExitLine = """{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}""";
     internal const string SnapshotsJson = """[{"time":"2026-12-18T23:08:46.268965-08:00","tree":"288a","paths":["/Users/me/src"],"hostname":"h1","username":"me","tags":["restdeck-plan=plan-1","x"],"program_version":"restic 0.20.0","summary":{"files_new":2,"total_files_processed":2,"total_bytes_processed":12},"id":"7cd18ce9a58d","short_id":"7cd18ce9"},{"time":"2026-12-19T01:00:00-08:00","paths":["/Users/me/src"],"hostname":"h1","id":"aaaa","short_id":"aaaa1111"}]""";
     internal const string LsSrc = """
@@ -29,7 +31,12 @@ public class ResticJsonTests
         Assert.Equal(4939, s.DataAdded);
         Assert.Equal(3835, s.DataAddedPacked);
         Assert.Equal(12, s.TotalBytesProcessed);
+        Assert.False(s.DryRun);
     }
+
+    [Fact]
+    public void Parses_dry_run_backup_summary() =>
+        Assert.True(Assert.IsType<ResticSummary>(ResticJson.ParseLine(DryRunSummaryLine)).DryRun);
 
     [Fact]
     public void Parses_error_and_exit_error()

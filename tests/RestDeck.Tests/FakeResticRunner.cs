@@ -2,8 +2,8 @@ using RestDeck.Services;
 
 namespace RestDeck.Tests;
 
-/// <summary>Scripted restic reply; <see cref="Lines"/> are fed to the stdout callback when one is given.</summary>
-public sealed record FakeReply(int ExitCode = 0, string Stdout = "", string Stderr = "", IReadOnlyList<string>? Lines = null);
+/// <summary>Scripted restic reply; <see cref="Lines"/> and <see cref="ErrLines"/> are fed to the stdout and stderr callbacks when given.</summary>
+public sealed record FakeReply(int ExitCode = 0, string Stdout = "", string Stderr = "", IReadOnlyList<string>? Lines = null, IReadOnlyList<string>? ErrLines = null);
 
 /// <summary>Records every restic call and answers from <see cref="Respond"/>; never starts a process.</summary>
 public sealed class FakeResticRunner : IResticRunner
@@ -48,7 +48,8 @@ public sealed class FakeResticRunner : IResticRunner
     /// <summary>Lets one held call proceed; a release with no call waiting is kept for the next one.</summary>
     public void Release() => _gate.Release();
 
-    public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, CancellationToken cancel = default)
+    public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
+        CancellationToken cancel = default)
     {
         lock (Calls) Calls.Add((call, repo));
         SemaphoreSlim? uriGate = null;
@@ -67,6 +68,8 @@ public sealed class FakeResticRunner : IResticRunner
         var reply = Respond(call);
         if (onStdoutLine is not null && reply.Lines is not null)
             foreach (var line in reply.Lines) onStdoutLine(line);
+        if (onStderrLine is not null && reply.ErrLines is not null)
+            foreach (var line in reply.ErrLines) onStderrLine(line);
         return new ResticResult(reply.ExitCode, reply.Stdout, reply.Stderr);
     }
 }

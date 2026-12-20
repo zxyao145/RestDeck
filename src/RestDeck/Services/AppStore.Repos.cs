@@ -58,7 +58,7 @@ public sealed partial class AppStore
         using var cts = new CancellationTokenSource(timeout);
         try
         {
-            var result = await _runner.RunAsync(call, repo, null, cts.Token).ConfigureAwait(false);
+            var result = await _runner.RunAsync(call, repo, cancel: cts.Token).ConfigureAwait(false);
             return result.ExitCode != ResticExit.Ok && cts.IsCancellationRequested ? null : result;
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)

@@ -50,6 +50,8 @@
                             <Icon Document="@AppIcons.Play" Class="size-3" />
                             <text>立即执行</text>
                         </Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.DryRunPlan(p.Id))"
+                            title="restic backup --dry-run：统计会扫描和上传多少数据，不写入仓库，不执行保留策略">预演执行</Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenPlanEditor(p.Id))">编辑策略 / CLI</Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.DeletePlan(p.Id))">删除</Button>
                     </div>

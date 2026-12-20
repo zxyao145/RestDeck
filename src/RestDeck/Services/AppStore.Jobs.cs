@@ -286,6 +286,9 @@ internal sealed class JobRun
 {
     static readonly long ProgressInterval = Stopwatch.Frequency / 4; // banner updates at most every 250ms
 
+    /// <summary>restic seconds between the progress lines a --json call logs; the kept log lines then span over 16 hours.</summary>
+    const double ProgressLogInterval = 30;
+
     readonly AppStore _store;
     readonly IResticRunner _runner;
     readonly string _repoId;
@@ -295,6 +298,7 @@ internal sealed class JobRun
     // Written by the runner's stdout callback, which runs on one thread at a time and has returned before Restic reads them.
     ResticStatus? _pendingStatus;
     long _lastProgress;
+    double _nextProgressLog; // in the current call's seconds_elapsed
     volatile Task? _lastCall;
 
     internal JobRun(AppStore store, IResticRunner runner, string taskId, string repoId, string? planId, RepoConfig? repo, DateTimeOffset startedAt)
@@ -328,10 +332,11 @@ internal sealed class JobRun
     internal Task? LastCall => _lastCall;
 
     /// <summary>
-    /// Runs restic on the job's repo and appends <paramref name="call"/>'s display to the task's command. With
-    /// <paramref name="json"/>, status lines drive the banner and summary/error lines go to the log and stats;
-    /// otherwise stdout is logged and the banner shows indeterminate progress. Stderr is always logged.
-    /// After a stop, returns exit 130 without starting restic.
+    /// Runs restic on the job's repo and appends <paramref name="call"/>'s display to the task's command. The task log
+    /// gets restic's output line by line as it is written, so a long job shows it while it runs. With
+    /// <paramref name="json"/>, stdout is restic's messages: status lines drive the banner and log a progress line every
+    /// 30 s of restic time, summary/error lines go to the log and stats. Otherwise stdout is logged as is and the banner
+    /// shows indeterminate progress. Stderr is always logged. After a stop, returns exit 130 without starting restic.
     /// </summary>
     public async Task<ResticResult> Restic(ResticCall call, bool json)
     {
@@ -344,11 +349,13 @@ internal sealed class JobRun
             _store.UpdateActiveJob(TaskId, j => j with { Progress = 0, CurrentFile = string.Empty, Stats = string.Empty, Indeterminate = !json });
         });
 
-        var running = _runner.RunAsync(call, _repo, json ? OnJsonLine : null, Cancel);
+        _nextProgressLog = ProgressLogInterval;
+        var running = _runner.RunAsync(call, _repo, json ? OnJsonLine : Log, line => Log(json ? Readable(line) : line), Cancel);
         _lastCall = running;
         var result = await running.ConfigureAwait(false);
         if (json) PublishProgress(); // the throttle may still hold the latest status
 
+        // What a runner returned instead of streaming it, and RestDeck's own notes (a forced kill).
         if (result.Stdout.Length > 0) Log(result.Stdout);
         if (result.Stderr.Length > 0) Log(json ? Readable(result.Stderr) : result.Stderr);
         return result;
@@ -374,12 +381,17 @@ internal sealed class JobRun
             case ResticStatus status:
                 _pendingStatus = status;
                 if (Stopwatch.GetTimestamp() - _lastProgress >= ProgressInterval) PublishProgress();
+                if (status.SecondsElapsed >= _nextProgressLog)
+                {
+                    _nextProgressLog = (Math.Floor(status.SecondsElapsed / ProgressLogInterval) + 1) * ProgressLogInterval;
+                    Log($"[{Fmt.Eta(status.SecondsElapsed)}] {Fmt.Bytes(status.BytesDone)} / {Fmt.Bytes(status.TotalBytes)} · {ProgressText(status)}");
+                }
                 break;
             case ResticSummary s:
                 LastSummary = s;
                 Log($"Files: {s.FilesNew} new, {s.FilesChanged} changed, {s.FilesUnmodified} unmodified\n"
-                    + $"Added to the repository: {Fmt.Bytes(s.DataAdded)}"
-                    + (s.SnapshotId is { } id ? $"\nsnapshot {id[..Math.Min(8, id.Length)]} saved" : string.Empty));
+                    + $"{(s.DryRun ? "Would add" : "Added")} to the repository: {Fmt.Bytes(s.DataAdded)}"
+                    + (!s.DryRun && s.SnapshotId is { } id ? $"\nsnapshot {id[..Math.Min(8, id.Length)]} saved" : string.Empty));
                 SetStats(new TaskStats(s.FilesNew, s.FilesChanged, s.FilesUnmodified, s.DirsNew + s.DirsChanged + s.DirsUnmodified,
                     Fmt.Bytes(s.DataAdded), Fmt.Bytes(s.TotalBytesProcessed), s.TotalBytesProcessed, s.DataAddedPacked), Fmt.Bytes(s.DataAdded));
                 break;
@@ -400,13 +412,26 @@ internal sealed class JobRun
         _pendingStatus = null;
         _lastProgress = Stopwatch.GetTimestamp();
 
-        int pct = (int)(s.PercentDone * 100);
-        double mibPerSec = s.SecondsElapsed > 0 ? s.BytesDone / s.SecondsElapsed / (1024 * 1024) : 0;
-        string stats = $"{pct}% · {mibPerSec.ToString("0.0", CultureInfo.InvariantCulture)} MiB/s"
-            + (s.SecondsRemaining is { } left ? $" · ETA {Fmt.Eta(left)}" : string.Empty);
+        int pct = Percent(s);
+        string stats = ProgressText(s);
         string file = s.CurrentFile ?? string.Empty;
         _store.Ui(() => _store.UpdateActiveJob(TaskId, j => j with { Progress = pct, CurrentFile = file, Stats = stats }));
         SetSize(s.BytesDone, s.TotalBytes);
+    }
+
+    static int Percent(ResticStatus s) => Math.Min((int)(s.PercentDone * 100), 100);
+
+    /// <summary>
+    /// "99% · 6.5 MiB/s · ETA 00:02", for the banner and the log's progress lines. A file that grew after restic's scan
+    /// pushes bytes_done past total_bytes: percent_done then overshoots 1, and the ETA comes from total - done wrapped
+    /// around as uint64. The percent is capped and the ETA dropped.
+    /// </summary>
+    static string ProgressText(ResticStatus s)
+    {
+        bool pastTotal = s.BytesDone > s.TotalBytes;
+        double mibPerSec = s.SecondsElapsed > 0 ? s.BytesDone / s.SecondsElapsed / (1024 * 1024) : 0;
+        return $"{Percent(s)}% · {mibPerSec.ToString("0.0", CultureInfo.InvariantCulture)} MiB/s"
+            + (s.SecondsRemaining is { } left && !pastTotal ? $" · ETA {Fmt.Eta(left)}" : string.Empty);
     }
 
     void SetSize(long done, long total) =>

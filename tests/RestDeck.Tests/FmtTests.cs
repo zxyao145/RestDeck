@@ -55,4 +55,12 @@ public class FmtTests
         Assert.Equal("00:09", Fmt.Eta(9));
         Assert.Equal("1:02:03", Fmt.Eta(3723));
     }
+
+    [Fact]
+    public void Eta_beyond_the_timespan_range_does_not_throw()
+    {
+        // restic's ETA is elapsed / done × remaining: a few bytes done early in a long backup puts it past TimeSpan.MaxValue.
+        Assert.Equal("277777777:46:40", Fmt.Eta(1e12));
+        Assert.NotEmpty(Fmt.Eta(1.8e19));
+    }
 }

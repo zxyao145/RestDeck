@@ -162,9 +162,10 @@ static class QuitProbe
     {
         public bool IsAvailable => inner.IsAvailable;
 
-        public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, CancellationToken cancel = default)
+        public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
+            CancellationToken cancel = default)
         {
-            var r = await inner.RunAsync(call, repo, onStdoutLine, cancel).ConfigureAwait(false);
+            var r = await inner.RunAsync(call, repo, onStdoutLine, onStderrLine, cancel).ConfigureAwait(false);
             lock (this) File.AppendAllText(log, $"{call.Args[2]} exit {r.ExitCode}\n{r.Stderr}\n");
             return r;
         }

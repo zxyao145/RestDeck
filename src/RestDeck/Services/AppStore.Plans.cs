@@ -21,6 +21,7 @@ internal sealed record PlanCalls(ResticCall Backup, ResticCall? Forget, IReadOnl
 public sealed partial class AppStore
 {
     const string PlanRunType = "backup";
+    const string PlanDryRunType = "backup --dry-run";
     const string SkippedForgetMessage = "备份有文件无法读取（退出码 3），本次跳过保留策略清理";
     static readonly string PlanTagPrefix = ResticCli.PlanTag(string.Empty); // "restdeck-plan="
 
@@ -227,7 +228,18 @@ public sealed partial class AppStore
         return EnqueueJob(new JobSpec(PlanRunType, plan.Name, plan.Repo, plan.Id, run => PlanJob(run, planId, plan.Repo)), scheduled);
     }
 
-    async Task<JobStatus> PlanJob(JobRun run, string planId, string repoId)
+    /// <summary>
+    /// "预演执行": the plan's backup with --dry-run as a manual job, refused while busy. It writes nothing to the repo and skips
+    /// the retention policy. The task carries no plan id, so it is never a run of the plan: the plan card's status and last
+    /// run, the overview chart and the scheduler's duplicate check all ignore it.
+    /// </summary>
+    public bool DryRunPlan(string planId)
+    {
+        if (_config.Plans.FirstOrDefault(p => p.Id == planId) is not { } plan) return false;
+        return EnqueueJob(new JobSpec(PlanDryRunType, plan.Name, plan.Repo, null, run => PlanJob(run, planId, plan.Repo, dryRun: true)), scheduled: false);
+    }
+
+    async Task<JobStatus> PlanJob(JobRun run, string planId, string repoId, bool dryRun = false)
     {
         // Up to the first await this runs on the UI thread as the job starts. A run that waited in the queue uses the plan as
         // saved now, so a policy the user loosened or removed meanwhile is never applied.
@@ -260,6 +272,13 @@ public sealed partial class AppStore
         var calls = BuildPlanCalls(plan, repo);
         bool scopeSafe = IsForgetScopeSafe(plan);
         if (calls.ExcludeFile is not null) _configStore.WriteExcludeFile(plan.Name, calls.ExcludeRules); // regenerated before every run
+
+        if (dryRun)
+        {
+            run.Log("预演执行（--dry-run）：不写入仓库，不执行保留策略清理");
+            var preview = await run.Restic(calls.Backup with { Args = [.. calls.Backup.Args, "--dry-run"] }, json: true);
+            return StatusForExit(preview.ExitCode);
+        }
 
         var backup = await run.Restic(calls.Backup, json: true);
         var status = StatusForExit(backup.ExitCode);

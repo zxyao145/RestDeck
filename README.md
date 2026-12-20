@@ -58,7 +58,8 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 | `src/RestDeck/Fonts/` | Inter、JetBrains Mono 静态 TTF（OFL） |
 | `logo.svg` | 程序 logo：嵌入程序集，用于侧栏品牌标识和窗口/程序坞图标（`AppIcons.Logo`、`AppIcons.LogoBitmap`） |
 | `tests/RestDeck.Tests/` | 单元测试、headless 交互测试；`ResticRunnerTests`、`EndToEndTests`、`QuitHookTests` 在临时目录里调用真实 restic（`QuitHookTests` 把测试程序集作为子进程运行，在备份途中调用 `exit()`，模拟 Cmd+Q） |
-| `tools/RestDeck.Preview/` | 无窗口截图工具 |
+| `tools/RestDeck.Preview/` | 无窗口截图工具；`icon` 场景导出 1024 px 程序图标（`AppIcons.LogoBitmap`），CI 打包 macOS 时使用 |
+| `.github/workflows/build.yml` | CI：macOS / Windows / Linux 上装好固定版本的 restic 跑 `dotnet test`，通过后用 `awaui package` 打包 dmg、安装包 + 便携 zip、AppImage；推送 `v*` tag 时发布 GitHub Release |
 
 ## 保留策略
 

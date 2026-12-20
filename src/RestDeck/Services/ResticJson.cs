@@ -9,7 +9,8 @@ namespace RestDeck.Services;
 
 public abstract record ResticMessage;
 public sealed record ResticStatus(double PercentDone, double SecondsElapsed, double? SecondsRemaining, long BytesDone, long TotalBytes, string? CurrentFile) : ResticMessage;
-public sealed record ResticSummary(int FilesNew, int FilesChanged, int FilesUnmodified, int DirsNew, int DirsChanged, int DirsUnmodified, long DataAdded, long DataAddedPacked, long TotalFilesProcessed, long TotalBytesProcessed, double TotalDuration, string? SnapshotId) : ResticMessage;
+/// <remarks>A <see cref="DryRun"/> summary still carries a <see cref="SnapshotId"/> (restic 0.20), though nothing was saved.</remarks>
+public sealed record ResticSummary(int FilesNew, int FilesChanged, int FilesUnmodified, int DirsNew, int DirsChanged, int DirsUnmodified, long DataAdded, long DataAddedPacked, long TotalFilesProcessed, long TotalBytesProcessed, double TotalDuration, string? SnapshotId, bool DryRun = false) : ResticMessage;
 public sealed record ResticRestoreSummary(long TotalFiles, long FilesRestored, long TotalBytes, long BytesRestored) : ResticMessage;
 public sealed record ResticError(string Message, string? Item) : ResticMessage;
 public sealed record ResticExitError(int Code, string Message) : ResticMessage;
@@ -39,7 +40,8 @@ public static class ResticJson
                             (int)Lng(r, "dirs_new"), (int)Lng(r, "dirs_changed"), (int)Lng(r, "dirs_unmodified"),
                             Lng(r, "data_added"), Lng(r, "data_added_packed"),
                             Lng(r, "total_files_processed"), Lng(r, "total_bytes_processed"),
-                            Dbl(r, "total_duration"), Str(r, "snapshot_id"));
+                            Dbl(r, "total_duration"), Str(r, "snapshot_id"),
+                            r.TryGetProperty("dry_run", out var dry) && dry.ValueKind == JsonValueKind.True);
                     return new ResticRestoreSummary(Lng(r, "total_files"), Lng(r, "files_restored"), Lng(r, "total_bytes"), Lng(r, "bytes_restored"));
                 case "error":
                     var msg = r.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.Object ? Str(e, "message") : null;
