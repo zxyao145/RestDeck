@@ -20,7 +20,16 @@ public enum RepoTestState { None, Testing, Ok, Missing, WrongPassword, Failed }
 /// </summary>
 public sealed record RepoDraft(
     RepoEditorMode Mode, string Name, string Type, string Uri, string AccessKeyId, string SecretAccessKey, string SshKeyPath, string Password,
-    RepoTestState Test, string? Message = null, bool Busy = false);
+    RepoTestState Test, string? Message = null, bool Busy = false)
+{
+    // S3 only: the parts the dialog edits. Changing one rebuilds Uri (see EditRepo); Uri stays what gets saved.
+    public string Endpoint { get; init; } = "";
+    public string Bucket { get; init; } = "";
+    public string RepoPath { get; init; } = "";
+
+    /// <summary>Edit, after a test or save found no repo at the edited location: saving now runs <c>restic init</c> there.</summary>
+    public bool OffersInit => Mode == RepoEditorMode.Edit && Test == RepoTestState.Missing;
+}
 
 /// <summary>What one refresh learned about a repo: either an <see cref="Error"/> or the loaded data.</summary>
 internal sealed record RepoLoad(string? Error, IReadOnlyList<Snapshot> Snapshots, RepoStats? Stats, int Version, bool Locked);
@@ -213,8 +222,10 @@ public sealed partial class AppStore
 
     // ---------------------------------------------------------------- repository management
 
-    public const string S3UriHint =
-        "R2: s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket> · B2: s3:https://s3.<region>.backblazeb2.com/<bucket>";
+    public const string S3EndpointHint =
+        "R2: https://<ACCOUNT_ID>.r2.cloudflarestorage.com · B2: https://s3.<region>.backblazeb2.com";
+
+    public const string S3EndpointPlaceholder = "https://<ACCOUNT_ID>.r2.cloudflarestorage.com";
 
     // Bumped on every open: a test or save that finishes after the dialog was closed (or reopened) must not touch it.
     int _repoEditorSession;
@@ -223,9 +234,27 @@ public sealed partial class AppStore
     {
         "SFTP" => "sftp:user@host:/path",
         "REST" => "rest:https://host:8000/repo",
-        "Local" => "/Volumes/<disk>/restic",
-        _ => "s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket>",
+        _ => "/Volumes/<disk>/restic",
     };
+
+    /// <summary><c>s3:https://host/bucket/a/b</c> → (<c>https://host</c>, <c>bucket</c>, <c>a/b</c>); the endpoint keeps its scheme, if any.</summary>
+    static (string Endpoint, string Bucket, string Path) SplitS3(string uri)
+    {
+        string rest = uri.Trim();
+        if (rest.StartsWith("s3:", StringComparison.Ordinal)) rest = rest[3..];
+        int scheme = rest.IndexOf("://", StringComparison.Ordinal);
+        int hostEnd = rest.IndexOf('/', scheme < 0 ? 0 : scheme + 3);
+        if (hostEnd < 0) return (rest, "", "");
+        string[] parts = rest[(hostEnd + 1)..].Split('/', 2);
+        return (rest[..hostEnd], parts[0], parts.Length > 1 ? parts[1].Trim('/') : "");
+    }
+
+    static string JoinS3(string endpoint, string bucket, string path)
+    {
+        string uri = $"s3:{endpoint.Trim().TrimEnd('/')}/{bucket.Trim().Trim('/')}";
+        path = path.Trim().Trim('/');
+        return path.Length == 0 ? uri : $"{uri}/{path}";
+    }
 
     /// <summary>Opens the dialog to connect an existing repo (S3 by default).</summary>
     public void OpenRepoEditor()
@@ -239,14 +268,23 @@ public sealed partial class AppStore
     {
         if (_config.Repos.FirstOrDefault(r => r.Id == repoId) is not { } r) return;
         _repoEditorSession++;
-        RepoEditor.Value = new RepoDraft(RepoEditorMode.Edit, r.Id, r.Type, r.Uri, r.AccessKeyId, r.SecretAccessKey, r.SshKeyPath, r.Password, RepoTestState.None);
+        var (endpoint, bucket, path) = r.Type == "S3" ? SplitS3(r.Uri) : ("", "", "");
+        RepoEditor.Value = new RepoDraft(RepoEditorMode.Edit, r.Id, r.Type, r.Uri, r.AccessKeyId, r.SecretAccessKey, r.SshKeyPath, r.Password, RepoTestState.None)
+        {
+            Endpoint = endpoint, Bucket = bucket, RepoPath = path,
+        };
     }
 
-    /// <summary>Applies the change; editing a connection field drops the last test result, which no longer describes the form.</summary>
+    /// <summary>
+    /// Applies the change; a changed S3 part rebuilds the Uri, and editing a connection field drops the last test result,
+    /// which no longer describes the form.
+    /// </summary>
     public void EditRepo(Func<RepoDraft, RepoDraft> change)
     {
         if (RepoEditor.Peek() is not { } d) return;
         var n = change(d);
+        if (n.Type == "S3" && (n.Endpoint, n.Bucket, n.RepoPath) != (d.Endpoint, d.Bucket, d.RepoPath))
+            n = n with { Uri = JoinS3(n.Endpoint, n.Bucket, n.RepoPath) };
         if (n.Uri != d.Uri || n.Password != d.Password || n.AccessKeyId != d.AccessKeyId || n.SecretAccessKey != d.SecretAccessKey || n.SshKeyPath != d.SshKeyPath)
             n = n with { Test = RepoTestState.None, Message = null };
         RepoEditor.Value = n;
@@ -255,7 +293,8 @@ public sealed partial class AppStore
     public void SetRepoMode(RepoEditorMode mode) =>
         EditRepo(d => d.Mode == RepoEditorMode.Edit ? d : d with { Mode = mode, Test = RepoTestState.None, Message = null });
 
-    public void SetRepoType(string type) => EditRepo(d => d with { Type = type, Uri = "", Test = RepoTestState.None, Message = null });
+    public void SetRepoType(string type) =>
+        EditRepo(d => d with { Type = type, Uri = "", Endpoint = "", Bucket = "", RepoPath = "", Test = RepoTestState.None, Message = null });
 
     static RepoConfig ToConfig(RepoDraft d) => new(d.Name.Trim(), d.Type, d.Uri.Trim(), d.Password,
         d.Type == "S3" ? d.AccessKeyId : "", d.Type == "S3" ? d.SecretAccessKey : "", d.Type == "SFTP" ? d.SshKeyPath : "");
@@ -273,7 +312,12 @@ public sealed partial class AppStore
                 try { return (RepoTestState.Ok, $"连接成功：仓库版本 {ResticJson.ParseConfigVersion(result.Stdout)}"); }
                 catch (Exception) { return (RepoTestState.Failed, UnparseableMessage); }
             case ResticExit.RepoMissing:
-                return (RepoTestState.Missing, d.Mode == RepoEditorMode.Create ? "仓库不存在，可以新建" : "仓库不存在：请检查地址是否填写正确");
+                return (RepoTestState.Missing, d.Mode switch
+                {
+                    RepoEditorMode.Create => "仓库不存在，可以新建",
+                    RepoEditorMode.Edit => "仓库不存在：请检查地址，或在此位置初始化新仓库",
+                    _ => "仓库不存在：请检查地址是否填写正确",
+                });
             case ResticExit.WrongPassword:
                 return (RepoTestState.WrongPassword, "密码错误");
             default:
@@ -311,15 +355,21 @@ public sealed partial class AppStore
         string name = d.Name.Trim();
         if (checkName && name.Length == 0) return "请填写仓库名称";
         if (checkName && d.Mode != RepoEditorMode.Edit && _config.Repos.Any(r => r.Id == name)) return "仓库名称已存在";
-        if (d.Uri.Trim().Length == 0) return "请填写仓库地址";
+        if (d.Type == "S3")
+        {
+            var (endpoint, bucket, _) = SplitS3(d.Uri);
+            if (endpoint.Length == 0) return "请填写 Endpoint";
+            if (bucket.Length == 0) return "请填写 Bucket 名称";
+        }
+        else if (d.Uri.Trim().Length == 0) return "请填写仓库地址";
         if (d.Type == "Local" && !ResticCli.IsUsablePath(d.Uri.Trim())) return "本地仓库路径必须是绝对路径或以 ~/ 开头";
         if (d.Password.Length == 0) return "请填写仓库密码";
         return null;
     }
 
     /// <summary>
-    /// Connect and Edit save once <c>cat config</c> succeeds; Create runs <c>restic init</c> and saves once it succeeds.
-    /// A failure stays in the dialog as its <see cref="RepoDraft.Message"/>.
+    /// Connect and Edit save once <c>cat config</c> succeeds; Create (and Edit when it <see cref="RepoDraft.OffersInit"/>)
+    /// runs <c>restic init</c> and saves once it succeeds. A failure stays in the dialog as its <see cref="RepoDraft.Message"/>.
     /// </summary>
     public async Task SaveRepo()
     {
@@ -333,11 +383,12 @@ public sealed partial class AppStore
 
         int session = _repoEditorSession;
         var repo = ToConfig(d);
+        bool runInit = d.Mode == RepoEditorMode.Create || d.OffersInit;
         EditRepo(x => x with { Busy = true, Test = RepoTestState.Testing, Message = null });
         (bool Saved, RepoTestState State, string? Message) outcome;
         try
         {
-            if (d.Mode == RepoEditorMode.Create)
+            if (runInit)
             {
                 var init = await _runner.RunAsync(ResticCli.Call(ResticCli.RepoArgs(repo, ResticCli.Home), "init"), repo).ConfigureAwait(false);
                 outcome = init.ExitCode == ResticExit.Ok ? (true, RepoTestState.Ok, null) : (false, RepoTestState.Failed, ResticMessage(init));
@@ -350,15 +401,15 @@ public sealed partial class AppStore
         }
         catch (Exception e) { outcome = (false, RepoTestState.Failed, e.Message); }
 
-        Ui(() => FinishSave(session, d.Mode, repo, outcome.Saved, outcome.State, outcome.Message));
+        Ui(() => FinishSave(session, d.Mode, runInit, repo, outcome.Saved, outcome.State, outcome.Message));
     }
 
-    void FinishSave(int session, RepoEditorMode mode, RepoConfig repo, bool saved, RepoTestState state, string? message)
+    void FinishSave(int session, RepoEditorMode mode, bool init, RepoConfig repo, bool saved, RepoTestState state, string? message)
     {
         bool open = session == _repoEditorSession && RepoEditor.Peek() is not null;
         // restic init already wrote a repo to storage: keep it in the config even if the dialog was closed meanwhile.
-        // Connect and Edit changed nothing in storage, so closing the dialog cancels them.
-        if (!saved || (!open && mode != RepoEditorMode.Create))
+        // A save without init changed nothing in storage, so closing the dialog cancels it.
+        if (!saved || (!open && !init))
         {
             if (open) EditRepo(x => x with { Busy = false, Test = state, Message = message });
             return;
@@ -384,6 +435,7 @@ public sealed partial class AppStore
         Toast(mode switch
         {
             RepoEditorMode.Create => $"仓库 {repo.Id} 已初始化并添加",
+            RepoEditorMode.Edit when init => $"仓库 {repo.Id} 已初始化并更新",
             RepoEditorMode.Edit => $"仓库 {repo.Id} 已更新",
             _ => $"仓库 {repo.Id} 已添加",
         }, ToastTone.Emerald);

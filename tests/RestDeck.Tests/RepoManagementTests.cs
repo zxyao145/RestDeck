@@ -41,12 +41,12 @@ public class RepoManagementTests
         Assert.Equal("sftp:user@host:/path", AppStore.UriPlaceholder("SFTP"));
         Assert.Equal("/Volumes/<disk>/restic", AppStore.UriPlaceholder("Local"));
         Assert.Equal("rest:https://host:8000/repo", AppStore.UriPlaceholder("REST"));
-        Assert.Equal("s3:https://<ACCOUNT_ID>.r2.cloudflarestorage.com/<bucket>", AppStore.UriPlaceholder("S3"));
     }
 
     [Theory]
     [InlineData(RepoEditorMode.Create, 10, "仓库不存在，可以新建", RepoTestState.Missing)]
     [InlineData(RepoEditorMode.Connect, 10, "仓库不存在：请检查地址是否填写正确", RepoTestState.Missing)]
+    [InlineData(RepoEditorMode.Edit, 10, "仓库不存在：请检查地址，或在此位置初始化新仓库", RepoTestState.Missing)]
     [InlineData(RepoEditorMode.Connect, 12, "密码错误", RepoTestState.WrongPassword)]
     public async Task Test_connection_maps_exit_codes(RepoEditorMode mode, int exit, string message, RepoTestState state)
     {
@@ -238,6 +238,137 @@ public class RepoManagementTests
         s.EditRepo(x => x with { Uri = "/tmp/elsewhere" });
         await s.SaveRepo();
         Assert.Equal(1, runner.Calls.Count(c => Sub(c.Call).StartsWith("snapshots")));
+    }
+
+    static readonly RepoConfig Oss = new("oss", "S3", "s3:https://oss-cn-hangzhou.aliyuncs.com/old-bucket/mac", "pw", "AK", "SK");
+    const string NewBucketUri = "s3:https://oss-cn-hangzhou.aliyuncs.com/new-bucket/mac";
+
+    static (AppStore Store, FakeResticRunner Runner, MemoryConfigStore Config) CreateWith(RepoConfig repo)
+    {
+        var (store, runner, config, _) = StoreFactory.Create(new AppConfig("host-a", null, [repo], [], []));
+        return (store, runner, config);
+    }
+
+    [Theory]
+    [InlineData("s3:https://oss-cn-hangzhou.aliyuncs.com/old-bucket/mac", "https://oss-cn-hangzhou.aliyuncs.com", "old-bucket", "mac")]
+    [InlineData("s3:https://minio.lan:9000/b/a/b/", "https://minio.lan:9000", "b", "a/b")]
+    [InlineData("s3:s3.amazonaws.com/b", "s3.amazonaws.com", "b", "")]
+    [InlineData("s3:https://a.r2.cloudflarestorage.com", "https://a.r2.cloudflarestorage.com", "", "")]
+    public void Edit_splits_an_s3_uri_into_endpoint_bucket_and_path(string uri, string endpoint, string bucket, string path)
+    {
+        var (s, _, _) = CreateWith(Oss with { Uri = uri });
+        s.OpenRepoEditor("oss");
+        var d = s.RepoEditor.Value!;
+        Assert.Equal((endpoint, bucket, path, uri), (d.Endpoint, d.Bucket, d.RepoPath, d.Uri));
+    }
+
+    [Fact]
+    public async Task Connect_s3_saves_the_uri_built_from_its_parts()
+    {
+        var (s, runner, config) = Create();
+        runner.Respond = _ => new FakeReply(0, Version2);
+        s.OpenRepoEditor();
+        s.EditRepo(d => d with { Name = "oss", Endpoint = " https://oss-cn-hangzhou.aliyuncs.com/ ", Bucket = " new-bucket ", RepoPath = "/mac/", Password = "pw" });
+        Assert.Equal(NewBucketUri, s.RepoEditor.Value!.Uri);
+
+        s.EditRepo(d => d with { RepoPath = "" });
+        await s.SaveRepo();
+        Assert.Equal("s3:https://oss-cn-hangzhou.aliyuncs.com/new-bucket", config.Config.Repos[^1].Uri);
+    }
+
+    [Fact]
+    public async Task S3_validation_names_the_missing_endpoint_or_bucket()
+    {
+        var (s, runner, _) = Create();
+        s.OpenRepoEditor();
+        s.EditRepo(d => d with { Name = "oss", Bucket = "b", Password = "pw" });
+        await s.SaveRepo();
+        Assert.Equal("请填写 Endpoint", s.RepoEditor.Value!.Message);
+
+        s.EditRepo(d => d with { Endpoint = "https://e", Bucket = " " });
+        await s.TestRepoConnection();
+        Assert.Equal("请填写 Bucket 名称", s.RepoEditor.Value!.Message);
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public void Switching_backend_type_clears_the_s3_parts()
+    {
+        var (s, _, _) = Create();
+        s.OpenRepoEditor();
+        s.EditRepo(d => d with { Endpoint = "https://e", Bucket = "b", RepoPath = "p" });
+        s.SetRepoType("Local");
+        s.SetRepoType("S3");
+        var d = s.RepoEditor.Value!;
+        Assert.Equal(("", "", "", ""), (d.Endpoint, d.Bucket, d.RepoPath, d.Uri));
+    }
+
+    [Fact]
+    public async Task Edit_changing_the_bucket_rebuilds_the_uri_and_clears_the_test()
+    {
+        var (s, runner, _) = CreateWith(Oss);
+        runner.Respond = _ => new FakeReply(0, Version2);
+        s.OpenRepoEditor("oss");
+        await s.TestRepoConnection();
+        Assert.Equal(RepoTestState.Ok, s.RepoEditor.Value!.Test);
+
+        s.EditRepo(d => d with { Bucket = "new-bucket" });
+        var d = s.RepoEditor.Value!;
+        Assert.Equal((NewBucketUri, RepoTestState.None), (d.Uri, d.Test));
+    }
+
+    [Fact]
+    public async Task Edit_inits_a_new_location_only_after_save_found_no_repo_there()
+    {
+        var (s, runner, config) = CreateWith(Oss);
+        runner.Respond = c => c.Args.Contains("init") ? new FakeReply() : new FakeReply(10);
+        s.OpenRepoEditor("oss");
+        s.EditRepo(d => d with { Bucket = "new-bucket" });
+        Assert.False(s.RepoEditor.Value!.OffersInit);
+
+        await s.SaveRepo();
+        var d = s.RepoEditor.Value!;
+        Assert.Equal((RepoTestState.Missing, true), (d.Test, d.OffersInit));
+        Assert.DoesNotContain(runner.Calls, c => c.Call.Args.Contains("init"));
+        Assert.Equal(Oss, Assert.Single(config.Config.Repos));
+
+        await s.SaveRepo();
+        var init = Assert.Single(runner.Calls, c => c.Call.Args.Contains("init"));
+        Assert.Equal(NewBucketUri, init.Repo.Uri);
+        Assert.Null(s.RepoEditor.Value);
+        Assert.Equal(Oss with { Uri = NewBucketUri }, Assert.Single(config.Config.Repos));
+        Assert.Contains("仓库 oss 已初始化并更新", Toasts(s));
+    }
+
+    [Fact]
+    public async Task Connect_never_offers_init()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(10);
+        Fill(s, RepoEditorMode.Connect);
+        await s.SaveRepo();
+        await s.SaveRepo();
+        Assert.False(s.RepoEditor.Value!.OffersInit);
+        Assert.DoesNotContain(runner.Calls, c => c.Call.Args.Contains("init"));
+    }
+
+    [Fact]
+    public async Task Edit_init_is_saved_even_when_the_dialog_was_closed()
+    {
+        var (s, runner, config) = CreateWith(Oss);
+        runner.Respond = c => c.Args.Contains("init") ? new FakeReply() : new FakeReply(10);
+        s.OpenRepoEditor("oss");
+        s.EditRepo(d => d with { Bucket = "new-bucket" });
+        await s.SaveRepo(); // finds no repo there
+
+        runner.Hold = true; // init is a job call
+        var save = s.SaveRepo();
+        s.RepoEditor.Value = null;
+        runner.Release();
+        await save;
+
+        Assert.Equal(NewBucketUri, Assert.Single(config.Config.Repos).Uri);
+        Assert.Contains("仓库 oss 已初始化并更新", Toasts(s));
     }
 
     [Fact]

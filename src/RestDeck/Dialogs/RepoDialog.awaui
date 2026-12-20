@@ -21,12 +21,19 @@
                     </Field>
                 </div>
 
-                <Field Label="@UriLabel(d.Type)" For="repo-uri" Description="@(d.Type == "S3" ? AppStore.S3UriHint : null)" Size="ControlSize.Small">
-                    <Input Id="repo-uri" Value="@d.Uri" ValueChanged="SetUri" Placeholder="@AppStore.UriPlaceholder(d.Type)" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
-                </Field>
-
                 @if (d.Type == "S3")
                 {
+                    <Field Label="Endpoint" For="repo-endpoint" Description="@AppStore.S3EndpointHint" Size="ControlSize.Small">
+                        <Input Id="repo-endpoint" Value="@d.Endpoint" ValueChanged="SetEndpoint" Placeholder="@AppStore.S3EndpointPlaceholder" Size="ControlSize.Small" Class="font-mono" Disabled="@(d.Mode == RepoEditorMode.Edit || d.Busy)" />
+                    </Field>
+                    <div class="grid grid-cols-2 gap-3">
+                        <Field Label="Bucket" For="repo-bucket" Size="ControlSize.Small">
+                            <Input Id="repo-bucket" Value="@d.Bucket" ValueChanged="SetBucket" Placeholder="例如: my-backup" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
+                        </Field>
+                        <Field Label="仓库路径 (可选)" For="repo-path" Size="ControlSize.Small">
+                            <Input Id="repo-path" Value="@d.RepoPath" ValueChanged="SetRepoPath" Placeholder="例如: mac" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
+                        </Field>
+                    </div>
                     <div class="grid grid-cols-2 gap-3">
                         <Field Label="Access Key ID" For="repo-ak" Size="ControlSize.Small">
                             <Input Id="repo-ak" Value="@d.AccessKeyId" ValueChanged="SetAccessKey" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
@@ -36,11 +43,17 @@
                         </Field>
                     </div>
                 }
-                else if (d.Type == "SFTP")
+                else
                 {
-                    <Field Label="SSH 私钥路径 (可选)" For="repo-ssh" Size="ControlSize.Small">
-                        <Input Id="repo-ssh" Value="@d.SshKeyPath" ValueChanged="SetSshKey" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
+                    <Field Label="@UriLabel(d.Type)" For="repo-uri" Size="ControlSize.Small">
+                        <Input Id="repo-uri" Value="@d.Uri" ValueChanged="SetUri" Placeholder="@AppStore.UriPlaceholder(d.Type)" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
                     </Field>
+                    @if (d.Type == "SFTP")
+                    {
+                        <Field Label="SSH 私钥路径 (可选)" For="repo-ssh" Size="ControlSize.Small">
+                            <Input Id="repo-ssh" Value="@d.SshKeyPath" ValueChanged="SetSshKey" Size="ControlSize.Small" Class="font-mono" Disabled="@d.Busy" />
+                        </Field>
+                    }
                 }
 
                 <Field Label="仓库加密密码 (RESTIC_PASSWORD)" For="repo-pass" Size="ControlSize.Small">
@@ -64,7 +77,7 @@
                 </Button>
                 <div class="flex gap-2">
                     <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Close())">取消</Button>
-                    <Button Size="ControlSize.Small" Disabled="@d.Busy" OnClick="@(_ => RunSave())">@(d.Busy ? "处理中..." : SaveLabel(d.Mode))</Button>
+                    <Button Size="ControlSize.Small" Disabled="@d.Busy" OnClick="@(_ => RunSave())">@(d.Busy ? "处理中..." : SaveLabel(d.OffersInit ? RepoEditorMode.Create : d.Mode))</Button>
                 </div>
             </DialogFooter>
         }
@@ -108,8 +121,7 @@
     {
         "SFTP" => "SFTP URI",
         "REST" => "REST Server URL",
-        "Local" => "本地目录路径",
-        _ => "Endpoint & Bucket URI",
+        _ => "本地目录路径",
     };
 
     void OnOpenChange(bool open)
@@ -124,6 +136,9 @@
     void SetName(string v) => Store.EditRepo(x => x with { Name = v ?? string.Empty });
     void SetType(string v) => Store.SetRepoType(v ?? "S3");
     void SetUri(string v) => Store.EditRepo(x => x with { Uri = v ?? string.Empty });
+    void SetEndpoint(string v) => Store.EditRepo(x => x with { Endpoint = v ?? string.Empty });
+    void SetBucket(string v) => Store.EditRepo(x => x with { Bucket = v ?? string.Empty });
+    void SetRepoPath(string v) => Store.EditRepo(x => x with { RepoPath = v ?? string.Empty });
     void SetAccessKey(string v) => Store.EditRepo(x => x with { AccessKeyId = v ?? string.Empty });
     void SetSecret(string v) => Store.EditRepo(x => x with { SecretAccessKey = v ?? string.Empty });
     void SetSshKey(string v) => Store.EditRepo(x => x with { SshKeyPath = v ?? string.Empty });
