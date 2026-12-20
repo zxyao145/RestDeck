@@ -1,0 +1,172 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  AWAUI_CLI_VERSION: 0.2.26
+  RESTIC_VERSION: 0.20.0
+  APP_ID: com.restdeck.app
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # 找不到 restic 时 ResticRunnerTests / EndToEndTests / QuitHookTests 会跳过，这里装固定版本让它们真正执行
+      - name: Install restic
+        run: |
+          bin="$RUNNER_TEMP/restic-bin"
+          mkdir -p "$bin"
+          url="https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}"
+          case "$RUNNER_OS" in
+            macOS) curl -fsSL "${url}_darwin_arm64.bz2" | bunzip2 > "$bin/restic" ;;
+            Linux) curl -fsSL "${url}_linux_amd64.bz2" | bunzip2 > "$bin/restic" ;;
+            Windows)
+              curl -fsSL -o "$RUNNER_TEMP/restic.zip" "${url}_windows_amd64.zip"
+              7z e "$RUNNER_TEMP/restic.zip" -o"$bin" -y > /dev/null
+              mv "$bin"/restic_*.exe "$bin/restic.exe" ;;
+          esac
+          chmod +x "$bin"/restic*
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Test
+        run: |
+          restic version
+          dotnet test RestDeck.slnx
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, os: macos-latest, target: macos, rid: osx-arm64 }
+          - { name: windows-x64, os: windows-latest, target: windows, rid: win-x64 }
+          - { name: linux-x64, os: ubuntu-latest, target: linux, rid: linux-x64 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install awaui CLI
+        run: dotnet tool install awaui.cli --version "$AWAUI_CLI_VERSION" --tool-path .tools
+
+      - name: Compute version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install Inno Setup
+        if: matrix.target == 'windows'
+        run: |
+          choco install innosetup -y --no-progress
+          echo 'C:\Program Files (x86)\Inno Setup 6' >> "$GITHUB_PATH"
+
+      - name: Install appimagetool
+        if: matrix.target == 'linux'
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$HOME/.local/bin/appimagetool"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # runner 没有 FUSE，让 appimagetool 解包后运行
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+
+      - name: Package
+        run: |
+          args=(-t ${{ matrix.target }} -r ${{ matrix.rid }} --self-contained
+                --version "$VERSION" --app-id "$APP_ID" -o out/pkg)
+          case "${{ matrix.target }}" in
+            macos)
+              # logo.svg 的 viewBox 只有 256，sips 直接转会发虚；用程序自己的渲染导出 1024 的 Dock 图标
+              dotnet run --project tools/RestDeck.Preview -c Release -- out/icon icon
+              args+=(--icon out/icon/icon.png --sign -) ;;
+            windows) args+=(--installer) ;;
+            linux)   args+=(--icon logo.svg --appimage) ;;
+          esac
+          .tools/awaui package "${args[@]}" src/RestDeck
+
+      # awaui 找不到 iscc / appimagetool 时只警告不报错，这里 mv 不到文件就会失败
+      - name: Collect artifacts
+        run: |
+          mkdir -p out/dist
+          base="RestDeck-$VERSION-${{ matrix.name }}"
+          case "${{ matrix.target }}" in
+            macos)
+              dmg_root="$(mktemp -d)"
+              trap 'rm -rf "$dmg_root"' EXIT
+              ditto out/pkg/RestDeck.app "$dmg_root/RestDeck.app"
+              ln -s /Applications "$dmg_root/Applications"
+              hdiutil create -volname RestDeck -srcfolder "$dmg_root" -ov -format UDZO "out/dist/$base.dmg" ;;
+            windows)
+              mv out/pkg/installer/*.exe "out/dist/$base-setup.exe"
+              (cd out/pkg/app && 7z a -tzip "../../dist/$base-portable.zip" .) ;;
+            linux)
+              mv out/pkg/*.AppImage "out/dist/$base.AppImage" ;;
+          esac
+          ls -la out/dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: RestDeck-${{ matrix.name }}
+          path: out/dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la dist
+          # 在网页上发布 Release 时会顺带创建 tag 并触发本 workflow，此时 Release 已存在，只补传安装包
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --title "RestDeck $GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi
