@@ -48,6 +48,8 @@
 
   <ItemGroup>
     <None Include="Fonts/*.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The repo-root logo is the single source for the sidebar mark and the window/Dock icon. -->
+    <EmbeddedResource Include="../../logo.svg" LogicalName="RestDeck.logo.svg" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <rect width="256" height="256" rx="56" fill="#FFFFFF" />
+
+  <!-- Mark bounds 38..220 × 24..230, scaled to 72% and centred on the tile. -->
+  <g transform="translate(35.12 36.56) scale(0.72)">
+    <path d="M50 24H152A66 66 0 0 1 174.6 152L220 230H173L130 156V115H152A25 25 0 0 0 152 65H130V82H50A12 12 0 0 1 38 70V36A12 12 0 0 1 50 24Z" fill="#1E60F0" />
+
+    <path d="M50 98H130V156H50A12 12 0 0 1 38 144V110A12 12 0 0 1 50 98Z" fill="#00B5D9" />
+
+    <path d="M50 172H120L154 230H50A12 12 0 0 1 38 218V184A12 12 0 0 1 50 172Z" fill="#FF7A00" />
+  </g>
+</svg>

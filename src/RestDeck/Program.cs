@@ -91,6 +91,7 @@ public sealed class RestDeckApp : Application
                     MinWidth = 1024,
                     MinHeight = 640,
                     StartupLocation = WindowStartupLocation.CenterScreen,
+                    Icon = AppIcons.LogoBitmap(512), // window/taskbar icon; on macOS the Dock icon
                 })
                 {
                     Content = new Shell { Store = store },
@@ -158,6 +159,7 @@ public sealed class AlreadyRunningApp : Application
             Size = new Size(420, 160),
             Resizable = false,
             StartupLocation = WindowStartupLocation.CenterScreen,
+            Icon = AppIcons.LogoBitmap(512),
         })
         {
             Content = new AlreadyRunning(),

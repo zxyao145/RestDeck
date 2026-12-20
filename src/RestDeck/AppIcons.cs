@@ -1,3 +1,8 @@
+using System;
+using System.IO;
+using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Render;
 using AwAUI.Svg;
 
 namespace RestDeck;
@@ -34,6 +39,37 @@ public static class AppIcons
     public static readonly SvgDocument Scissors = L("""<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>""");
     public static readonly SvgDocument Plug = L("""<path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/>""");
     public static readonly SvgDocument CornerLeftUp = L("""<path d="M14 9 9 4 4 9"/><path d="M20 20h-7a4 4 0 0 1-4-4V4"/>""");
+
+    /// <summary>The RestDeck logo (repo-root <c>logo.svg</c>, embedded); its colours are baked into the document.</summary>
+    public static readonly SvgDocument Logo = LoadLogo();
+
+    static SvgDocument LoadLogo()
+    {
+        using var stream = typeof(AppIcons).Assembly.GetManifestResourceStream("RestDeck.logo.svg")
+            ?? throw new InvalidOperationException("Embedded resource RestDeck.logo.svg is missing.");
+        using var reader = new StreamReader(stream);
+        return SvgDocument.Parse(reader.ReadToEnd());
+    }
+
+    /// <summary>
+    /// The logo rasterized to a square bitmap for the window/Dock icon. The tile is inset 100/1024 per side on a
+    /// transparent background (Apple's app icon grid), so it is the same size as the other icons in the Dock.
+    /// </summary>
+    public static Bitmap LogoBitmap(int size)
+    {
+        using var backend = new SoftwareRenderBackend();
+        using var target = backend.CreateOffscreenTarget(new PixelSize(size, size), 1.0);
+        var options = new RenderOptions(Color.Transparent);
+        float inset = size * 100 / 1024f;
+        var tile = new Rect(inset, inset, size - 2 * inset, size - 2 * inset);
+        target.Render(Logo.ToDisplayList(tile, SvgRenderOptions.Default), in options);
+        var pixels = new byte[size * size * 4];
+        target.ReadPixels(new PixelRect(0, 0, size, size), pixels, PixelFormat.Rgba8888);
+        var icon = new Bitmap(new PixelSize(size, size), PixelFormat.Rgba8888);
+        for (int y = 0; y < size; y++)
+            pixels.AsSpan(y * size * 4, size * 4).CopyTo(icon.GetRow(y));
+        return icon;
+    }
 
     /// <summary>Sidebar icon per nav item id (design: layout-dashboard, calendar-clock, history, database, terminal).</summary>
     public static SvgDocument ForNav(string id) => id switch

@@ -1,3 +1,5 @@
+<img src="logo.svg" alt="RestDeck" width="96">
+
 # RestDeck 桌面版
 
 按 `resticui_restic.html` 设计稿的布局，用 [AwAUI](https://github.com/AwAUI/AwAUI) 0.2.26 + [AwA.Arc](https://github.com/AwAUI/AwA.Arc) 0.1.17（Tailwind v4 + Lucide）实现的 Restic 备份管理桌面程序，视觉采用 Arc 原生风格（Neutral 强调色、Compact 密度）。界面上的每个操作都调用本机的 `restic`；仓库、计划、全局排除规则和任务历史保存在本地配置目录（见「配置与数据」）。
@@ -54,6 +56,7 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 | `src/RestDeck/Services/MockData.cs`、`DemoResticRunner.cs` | 设计稿示例数据与假 restic，只供 Preview 工具和测试使用 |
 | `src/RestDeck/Ui.cs` | 复用的 Tailwind 类名常量（Arc 语义 token） |
 | `src/RestDeck/Fonts/` | Inter、JetBrains Mono 静态 TTF（OFL） |
+| `logo.svg` | 程序 logo：嵌入程序集，用于侧栏品牌标识和窗口/程序坞图标（`AppIcons.Logo`、`AppIcons.LogoBitmap`） |
 | `tests/RestDeck.Tests/` | 单元测试、headless 交互测试；`ResticRunnerTests`、`EndToEndTests`、`QuitHookTests` 在临时目录里调用真实 restic（`QuitHookTests` 把测试程序集作为子进程运行，在备份途中调用 `exit()`，模拟 Cmd+Q） |
 | `tools/RestDeck.Preview/` | 无窗口截图工具 |
 

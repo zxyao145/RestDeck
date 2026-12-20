@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- This repo uses SHA-256 object IDs; the SDK's SourceLink.GitHub rejects 64-char commit hashes and fails the build. -->
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
+</Project>
