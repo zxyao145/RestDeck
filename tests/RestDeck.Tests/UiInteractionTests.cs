@@ -140,7 +140,8 @@ public sealed class UiInteractionTests : IDisposable
         Assert.Null(_store.ActiveJob.Value);
         Assert.Equal(0, _store.QueueLength.Value);
         var runs = _store.Tasks.Value.Take(_store.Tasks.Value.Count - tasks).ToArray();
-        Assert.Equal(MockData.Config().Plans.Select(p => p.Id).Reverse(), runs.Select(t => t.PlanId)); // newest first
+        var expected = MockData.Config().Plans.SelectMany(p => p.Repos.Select(r => (p.Id, r))).Reverse(); // one job per plan repo, newest first
+        Assert.Equal(expected, runs.Select(t => (t.PlanId!, t.Repo)));
         Assert.All(runs, t => Assert.Equal(Models.JobStatus.Success, t.Status));
     }
 

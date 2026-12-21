@@ -20,24 +20,21 @@ public static class MockData
             "AES-256 + Poly1305", "max (zstd)", true, 180, 14.3, 92.1, 19, "5 天前 · 通过"),
     ];
 
-    public static IReadOnlyList<BackupPlan> Plans() =>
+    /// <summary>docker-volumes backs up to two repos, so previews show a multi-repo plan card.</summary>
+    public static IReadOnlyList<PlanConfig> Plans() =>
     [
-        new("plan-1", "pg-database-dump", "prod-s3-r2",
+        new("plan-1", "pg-database-dump", ["prod-s3-r2"],
             ["/var/backups/postgres", "/etc/postgresql"], ["*.tmp", "*.lock"],
-            "0 */6 * * *", "每 6 小时执行", new(8, 7, 4, 12), ["prod", "db", "postgres"],
-            "healthy", "12 分钟前", "今天 06:00"),
-        new("plan-2", "docker-volumes", "prod-s3-r2",
+            "0 */6 * * *", new(8, 7, 4, 12), ["prod", "db", "postgres"]),
+        new("plan-2", "docker-volumes", ["prod-s3-r2", "nas-sftp-home"],
             ["/var/lib/docker/volumes", "/etc/nginx"], ["node_modules", "*.log", "cache/*"],
-            "0 2 * * *", "每天 02:00 执行", new(5, 7, 4, 6), ["prod", "docker", "infra"],
-            "healthy", "22 小时前", "今天 02:00"),
-        new("plan-3", "macbook-workspace", "nas-sftp-home",
+            "0 2 * * *", new(5, 7, 4, 6), ["prod", "docker", "infra"]),
+        new("plan-3", "macbook-workspace", ["nas-sftp-home"],
             ["/Users/dev/projects", "/Users/dev/.ssh"], [".git", "node_modules", "target/", "dist/"],
-            "0 23 * * *", "每天 23:00 执行", new(10, 14, 4, 6), ["dev", "macos", "code"],
-            "healthy", "1 小时前", "今天 23:00"),
-        new("plan-4", "nas-photos", "local-nvme-archive",
+            "0 23 * * *", new(10, 14, 4, 6), ["dev", "macos", "code"]),
+        new("plan-4", "nas-photos", ["local-nvme-archive"],
             ["/volume1/photos/2025", "/volume1/photos/2026"], ["@eaDir", ".DS_Store", "Thumbs.db"],
-            "0 4 * * 0", "每周日 04:00 执行", new(4, 0, 8, 24), ["media", "archive"],
-            "healthy", "5 天前", "周日 04:00"),
+            "0 4 * * 0", new(4, 0, 8, 24), ["media", "archive"]),
     ];
 
     /// <summary>The sample repos (password "demo") and plans as a config for previews and tests.</summary>
@@ -45,7 +42,7 @@ public static class MockData
         "prod-node-01",
         null,
         Repos().Select(r => new RepoConfig(r.Id, r.Type, r.Uri, "demo")).ToArray(),
-        Plans().Select(p => new PlanConfig(p.Id, p.Name, p.Repo, p.Paths, p.Excludes, p.Cron, p.Retention, p.Tags)).ToArray(),
+        Plans(),
         []);
 
     public static IReadOnlyList<Snapshot> Snapshots() =>
@@ -63,7 +60,8 @@ public static class MockData
         new("task-101", "backup", "pg-database-dump", "prod-s3-r2", JobStatus.Success, "2026-12-19 00:15:02", "14.2s", "124.6 MiB",
             "restic -r s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod backup /var/backups/postgres /etc/postgresql --tag prod --tag db --exclude \"*.tmp\"",
             new(4, 12, 1842, 86, "124.6 MiB", "18.4 GiB"),
-            "open repository\nrepository 8f12c9a0 opened (version 2, compression level auto)\nusing parent snapshot 3d5a89c2\nload index files\nstart scan on [/var/backups/postgres /etc/postgresql]\nstart backup on [/var/backups/postgres /etc/postgresql]\nscan finished in 0.482s: 1858 files, 18.412 GiB\n\nFiles:           4 new,    12 changed,  1842 unmodified\nDirs:            0 new,     3 changed,    83 unmodified\nData Blobs:     84 new\nTree Blobs:      4 new\nAdded to the repository: 124.618 MiB (48.210 MiB stored)\n\nprocessed 1858 files, 18.412 GiB in 0:14\nsnapshot a8f3d91c saved"),
+            "open repository\nrepository 8f12c9a0 opened (version 2, compression level auto)\nusing parent snapshot 3d5a89c2\nload index files\nstart scan on [/var/backups/postgres /etc/postgresql]\nstart backup on [/var/backups/postgres /etc/postgresql]\nscan finished in 0.482s: 1858 files, 18.412 GiB\n\nFiles:           4 new,    12 changed,  1842 unmodified\nDirs:            0 new,     3 changed,    83 unmodified\nData Blobs:     84 new\nTree Blobs:      4 new\nAdded to the repository: 124.618 MiB (48.210 MiB stored)\n\nprocessed 1858 files, 18.412 GiB in 0:14\nsnapshot a8f3d91c saved",
+            "plan-1"),
         new("task-102", "forget --prune", "docker-volumes", "prod-s3-r2", JobStatus.Success, "2026-12-18 02:18:40", "42.8s", "-2.14 GiB",
             "restic -r s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod forget --keep-last 5 --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune",
             new(0, 0, 0, 0, "-2.14 GiB (freed)", "68 snapshots"),
@@ -75,7 +73,13 @@ public static class MockData
         new("task-104", "backup", "macbook-workspace", "nas-sftp-home", JobStatus.Success, "2026-12-18 23:00:14", "6.4s", "18.2 MiB",
             "restic -r sftp:backup@192.168.10.50:/volume1/restic-vault backup /Users/dev/projects /Users/dev/.ssh --exclude .git --exclude node_modules",
             new(19, 42, 14201, 1204, "18.2 MiB", "4.12 GiB"),
-            "open repository\nrepository 3c91a4b8 opened (version 2, compression level auto)\nusing parent snapshot 5b81a3d4\nFiles:          19 new,    42 changed, 14201 unmodified\nDirs:            2 new,    14 changed,  1188 unmodified\nAdded to the repository: 18.204 MiB (6.112 MiB stored)\nprocessed 14262 files, 4.120 GiB in 0:06\nsnapshot 7c2e104b saved"),
+            "open repository\nrepository 3c91a4b8 opened (version 2, compression level auto)\nusing parent snapshot 5b81a3d4\nFiles:          19 new,    42 changed, 14201 unmodified\nDirs:            2 new,    14 changed,  1188 unmodified\nAdded to the repository: 18.204 MiB (6.112 MiB stored)\nprocessed 14262 files, 4.120 GiB in 0:06\nsnapshot 7c2e104b saved",
+            "plan-3"),
+        new("task-100", "backup", "docker-volumes", "nas-sftp-home", JobStatus.Failed, "2026-12-16 02:00:41", "3.1s", "-",
+            "restic -r sftp:backup@192.168.10.50:/volume1/restic-vault backup /var/lib/docker/volumes /etc/nginx --tag restdeck-plan=plan-2 --json",
+            new(0, 0, 0, 0, "-", "-"),
+            "subprocess ssh: ssh: connect to host 192.168.10.50 port 22: Operation timed out\nFatal: unable to open repository at sftp:backup@192.168.10.50:/volume1/restic-vault: unable to start the sftp session, error: EOF",
+            "plan-2"),
     ];
 
     static FsEntry Dir(string name, string perm, string mtime) => new(name, true, perm, "-", mtime);

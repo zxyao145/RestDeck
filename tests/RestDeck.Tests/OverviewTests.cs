@@ -15,7 +15,7 @@ public class OverviewTests
     }
 
     static PlanConfig Plan(string id, string cron = "0 2 * * *") =>
-        new(id, id, "r1", ["/src"], [], cron, new Retention(5, 0, 0, 0), []);
+        new(id, id, ["r1"], ["/src"], [], cron, new Retention(5, 0, 0, 0), []);
 
     static Repository Repo(string id, double raw, double dedup, double uncompressed, int snaps) =>
         new(id, id, id, "Local", "/tmp/" + id, "", "", false, raw, dedup, 0, snaps, "", uncompressed);
@@ -75,6 +75,21 @@ public class OverviewTests
             new("new", "r1", "2026-12-19 11:30:00", "h", [], [], "1 B"),
         ];
         Assert.Equal("最新快照: 30 分钟前", s.Overview().LatestSnapshot);
+    }
+
+    [Fact]
+    public void Plan_health_counts_the_scope_status_of_multi_repo_plans()
+    {
+        var r2 = new RepoConfig("r2", "Local", "/tmp/r2", "pw");
+        var tasks = new[]
+        {
+            Task("t2", "backup", JobStatus.Failed, "2026-12-19 10:00:00", planId: "p1") with { Repo = "r2" },
+            Task("t1", "backup", JobStatus.Success, "2026-12-19 09:00:00", planId: "p1"),
+        };
+        var (s, _, _, _) = StoreFactory.Create(new AppConfig("h", null, [R1, r2], [Plan("p1") with { Repos = ["r1", "r2"] }], []), tasks, () => Now);
+        Assert.Equal("0 / 1", s.Overview().PlanHealthValue);
+        s.SelectedRepo.Value = "r1";
+        Assert.Equal("1 / 1", s.Overview().PlanHealthValue);
     }
 
     [Fact]

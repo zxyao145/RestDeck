@@ -1,4 +1,5 @@
-@* VIEW 2: Backup plans — schedule, paths/excludes, retention policy, tags; run now / edit. *@
+@* VIEW 2: Backup plans — schedule, paths/excludes, retention policy, tags; one row per target repo; run now / edit. *@
+@using UIButton = AwAUI.UI.Button
 <div class="mx-auto flex max-w-[1400px] flex-col gap-3">
     <div class="flex items-center justify-between">
         <text class="text-xs text-secondary">管理定时备份任务、排除规则与快照保留策略 (Forget / Prune)</text>
@@ -15,9 +16,8 @@
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="flex min-w-0 flex-col gap-1.5">
                         <div class="flex flex-wrap items-center gap-2">
-                            <div class="@DotClass(p.Status)"></div>
+                            <div class="@DotClass(Store.PlanStatusInScope(p))"></div>
                             <text class="font-mono text-[13px] font-semibold">@p.Name</text>
-                            <Badge Variant="BadgeVariant.Outline" Class="@Ui.BadgeMono">@("→ " + p.Repo)</Badge>
                             <Badge Class="@Ui.BadgeMono" title="Cron 调度">
                                 <Icon Document="@AppIcons.Clock" Class="size-3" />
                                 <text>@p.Cron (@p.CronHuman)</text>
@@ -29,7 +29,7 @@
                             <text class="font-mono"><span class="text-muted">排除:</span> @ExcludeSummary(p.Excludes)</text>
                         </div>
 
-                        <text class="text-xs text-secondary"><span class="text-muted">上次:</span> @p.LastRun · <span class="text-muted">下次:</span> @p.NextRun</text>
+                        <text class="text-xs text-secondary"><span class="text-muted">下次:</span> @p.NextRun</text>
 
                         <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
                             <text class="mr-1 text-[11px] text-muted">保留策略:</text>
@@ -52,9 +52,33 @@
                         </Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.DryRunPlan(p.Id))"
                             title="restic backup --dry-run：统计会扫描和上传多少数据，不写入仓库，不执行保留策略">预演执行</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenPlanHistory(p.Id))">执行历史</Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenPlanEditor(p.Id))">编辑策略 / CLI</Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.DeletePlan(p.Id))">删除</Button>
                     </div>
+                </div>
+
+                <div class="mt-3 flex flex-col border-t border-border-subtle pt-1.5">
+                    @foreach (var row in Store.PlanRows(p))
+                    {
+                        if (row.TaskId is { } taskId)
+                        {
+                            <UIButton @key="row.RepoId" Class="@RowButton" OnClick="@(_ => Store.OpenTaskLogs(taskId))">
+                                <div class="@DotClass(row.Status)"></div>
+                                <text class="w-44 shrink-0 truncate font-mono text-xs font-medium">@row.RepoId</text>
+                                <text class="@StatusTextClass(row.Status)">@StatusLabel(row.Status)</text>
+                                <text class="min-w-0 truncate text-xs text-muted">@RowDetail(row)</text>
+                            </UIButton>
+                        }
+                        else
+                        {
+                            <div @key="row.RepoId" class="@RowStatic">
+                                <div class="@DotClass(row.Status)"></div>
+                                <text class="w-44 shrink-0 truncate font-mono text-xs font-medium">@row.RepoId</text>
+                                <text class="@StatusTextClass(row.Status)">@StatusLabel(row.Status)</text>
+                            </div>
+                        }
+                    }
                 </div>
             </Card>
         }
@@ -75,8 +99,39 @@
         "ok" => DotOk,
         "warning" => DotWarning,
         "failed" or "invalid" => DotFailed, // an invalid cron never runs, so it reads as a problem
-        _ => DotNever,
+        _ => DotNever, // never run, or stopped by the user (grey, as in the task list)
     };
+
+    const string RowBase = "flex w-full items-center justify-start gap-3 rounded-control px-2 py-1.5 text-left";
+    const string RowButton = RowBase + " cursor-pointer outline-none transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-focus-ring";
+    const string RowStatic = RowBase;
+    const string StatusOk = "w-16 shrink-0 text-xs text-success";
+    const string StatusWarning = "w-16 shrink-0 text-xs text-warning";
+    const string StatusFailed = "w-16 shrink-0 text-xs text-danger";
+    const string StatusNever = "w-16 shrink-0 text-xs text-muted";
+
+    static string StatusTextClass(string status) => status switch
+    {
+        "ok" => StatusOk,
+        "warning" => StatusWarning,
+        "failed" => StatusFailed,
+        _ => StatusNever,
+    };
+
+    static string StatusLabel(string status) => status switch
+    {
+        "ok" => "成功",
+        "warning" => "有警告",
+        "stopped" => "已停止",
+        "failed" => "失败",
+        _ => "从未执行",
+    };
+
+    /// <summary>"6 小时前 · 新增 120 MiB"; a failed run has no size to show, so it points at its log instead.</summary>
+    static string RowDetail(PlanRepoStatus row) =>
+        row.Status == "failed" || row.DataAdded is "" or "-"
+            ? $"{row.LastRun} · 点击查看日志"
+            : $"{row.LastRun} · 新增 {row.DataAdded}";
 
     /// <summary>The plan's own rules, shortened when long, plus a note when global rules also apply.</summary>
     string ExcludeSummary(IReadOnlyList<string> lines)

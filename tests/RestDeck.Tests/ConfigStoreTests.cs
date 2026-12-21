@@ -48,7 +48,7 @@ public class ConfigStoreTests : IDisposable
         var store = new FileConfigStore(_dir);
         var config = new AppConfig("h", "/usr/bin/restic",
             [new RepoConfig("r", "S3", "s3:x/y", "pw", "AK", "SK", "/k")],
-            [new PlanConfig("p1", "n", "r", ["/a"], ["*.tmp"], "0 2 * * *", new Retention(1, 2, 3, 4), ["t"])],
+            [new PlanConfig("p1", "n", ["r"], ["/a"], ["*.tmp"], "0 2 * * *", new Retention(1, 2, 3, 4), ["t"])],
             ["node_modules"]);
         store.SaveConfig(config);
         store.SaveConfig(config); // overwrite path must keep permissions too
@@ -117,6 +117,36 @@ public class ConfigStoreTests : IDisposable
     }
 
     [Fact]
+    public void Legacy_repo_field_loads_as_single_repo_list()
+    {
+        Directory.CreateDirectory(_dir);
+        string path = Path.Combine(_dir, "config.json");
+        File.WriteAllText(path,
+            """{"host":"h","repos":[{"id":"r1","type":"Local","uri":"/x","password":"p"}],"plans":[{"id":"p1","name":"n","repo":"r1","paths":["/a"],"cron":"0 2 * * *"}]}""");
+        var store = new FileConfigStore(_dir);
+        var cfg = store.LoadConfig().Config;
+
+        var plan = Assert.Single(cfg.Plans);
+        Assert.Equal(["r1"], plan.Repos);
+        Assert.Null(plan.LegacyRepo);
+
+        store.SaveConfig(cfg);
+        string json = File.ReadAllText(path);
+        Assert.Contains("\"repos\"", json);
+        Assert.DoesNotContain("\"repo\":", json);
+    }
+
+    [Fact]
+    public void Repos_wins_over_legacy_repo_and_is_cleaned()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "config.json"),
+            """{"host":"h","plans":[{"id":"p1","name":"n","repo":"old","repos":["r1",null,"","r2","r1"],"paths":["/a"],"cron":"0 2 * * *"}]}""");
+        var plan = Assert.Single(new FileConfigStore(_dir).LoadConfig().Config.Plans);
+        Assert.Equal(["r1", "r2"], plan.Repos);
+    }
+
+    [Fact]
     public void Plan_without_id_loads_and_the_overview_renders()
     {
         Directory.CreateDirectory(_dir);
@@ -147,7 +177,8 @@ public class ConfigStoreTests : IDisposable
         var repo = Assert.Single(cfg.Repos);
         Assert.Equal(new RepoConfig("", "", "", "", "", "", ""), repo);
         var plan = Assert.Single(cfg.Plans);
-        Assert.Equal(("p1", "", "", ""), (plan.Id, plan.Name, plan.Repo, plan.Cron));
+        Assert.Equal(("p1", "", ""), (plan.Id, plan.Name, plan.Cron));
+        Assert.Empty(plan.Repos);
         Assert.Equal(["/a"], plan.Paths);
         Assert.Equal(["*.tmp"], plan.Excludes);
         Assert.Empty(plan.Tags);

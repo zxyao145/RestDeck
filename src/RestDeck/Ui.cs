@@ -15,6 +15,13 @@ public static class Ui
     /// <summary>Title row at the top of a card/panel.</summary>
     public const string PanelHeader = "flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5";
 
+    /// <summary>
+    /// Centers a dialog without a transform (Arc centers with -translate-x/y-1/2). AwAUI hit-tests text inputs against the
+    /// untransformed layout box, so inside a translated dialog every click landed at offset 0: no drag-select, and a
+    /// double-click picked the first word. The dialog's place and size on screen are unchanged.
+    /// </summary>
+    public const string DialogCentered = "inset-0 m-auto h-fit translate-none";
+
     /// <summary>Small label/value pair used in stat grids.</summary>
     public const string StatLabel = "text-[10px] text-muted";
 

@@ -156,7 +156,7 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     static PlanConfig Plan(string id, string src, int keepLast) =>
-        new(id, id, Local.Id, [src], [], "0 0 1 1 *", new Retention(keepLast, 0, 0, 0), []);
+        new(id, id, [Local.Id], [src], [], "0 0 1 1 *", new Retention(keepLast, 0, 0, 0), []);
 
     /// <summary>Runs the plan as a manual job and waits for it; it must succeed.</summary>
     async Task RunPlanToEnd(AppStore s, string planId)
@@ -186,7 +186,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         {
             var run = s.Tasks.Value[0];
             Assert.True(run.Status == JobStatus.Success, run.Logs);
-            Assert.Equal(("backup --dry-run", (string?)null), (run.Type, run.PlanId));
+            Assert.Equal(("backup --dry-run", "plan-a"), (run.Type, run.PlanId)); // filed under the plan's history, not a run of it
             Assert.Contains("Would add to the repository:", run.Logs);
             Assert.DoesNotContain("saved", run.Logs); // restic 0.20 reports a snapshot id for a dry run too
             Assert.DoesNotContain("forget", run.Command);

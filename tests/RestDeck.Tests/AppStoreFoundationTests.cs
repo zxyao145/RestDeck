@@ -6,7 +6,7 @@ namespace RestDeck.Tests;
 public class AppStoreFoundationTests
 {
     static readonly RepoConfig R1 = new("r1", "Local", "/tmp/r1", "pw");
-    static readonly PlanConfig P1 = new("p1", "docs", "r1", ["/Users/me/Docs"], ["*.tmp"], "0 2 * * *", new Retention(5, 7, 4, 12), ["docs"]);
+    static readonly PlanConfig P1 = new("p1", "docs", ["r1"], ["/Users/me/Docs"], ["*.tmp"], "0 2 * * *", new Retention(5, 7, 4, 12), ["docs"]);
 
     static AppConfig Config(string? resticPath = null, IReadOnlyList<string>? globalExcludes = null) =>
         new("host-a", resticPath, [R1], [P1], globalExcludes ?? []);
@@ -46,12 +46,13 @@ public class AppStoreFoundationTests
         Assert.Equal(("AES-256 + Poly1305", "-", "从未校验", true), (repo.Encryption, repo.Compression, repo.LastCheck, repo.Loading));
 
         var plan = s.Plans.Value[0];
-        Assert.Equal(("docs", "r1", "0 2 * * *", "每天 02:00 执行"), (plan.Name, plan.Repo, plan.Cron, plan.CronHuman));
+        Assert.Equal(("docs", "0 2 * * *", "每天 02:00 执行"), (plan.Name, plan.Cron, plan.CronHuman));
+        Assert.Equal(["r1"], plan.Repos.Select(r => r.RepoId));
         Assert.Equal(["/Users/me/Docs"], plan.Paths);
         Assert.Equal(["*.tmp"], plan.Excludes);
         Assert.Equal(["docs"], plan.Tags);
         Assert.Equal(new Retention(5, 7, 4, 12), plan.Retention);
-        Assert.Equal(("never", "从未执行", "12-18 02:00"), (plan.Status, plan.LastRun, plan.NextRun));
+        Assert.Equal(("never", "从未执行", "12-18 02:00"), (plan.Status, plan.Repos[0].LastRun, plan.NextRun));
     }
 
     [Fact]
@@ -200,10 +201,11 @@ public class AppStoreFoundationTests
         s.Start();
 
         s.OpenPlanEditor();
-        s.EditPlan(d => d with { Name = "etc", Repo = "r1", Paths = "/etc" });
+        s.EditPlan(d => d with { Name = "etc", Repos = ["r1"], Paths = "/etc" });
         s.SavePlan();
         var saved = config.Config.Plans[^1];
-        Assert.Equal(($"plan-{at.ToUnixTimeMilliseconds()}", "etc", "r1"), (saved.Id, saved.Name, saved.Repo));
+        Assert.Equal(($"plan-{at.ToUnixTimeMilliseconds()}", "etc"), (saved.Id, saved.Name));
+        Assert.Equal(["r1"], saved.Repos);
         Assert.Equal(["/etc"], saved.Paths);
 
         runner.Respond = _ => new FakeReply(Stdout: "{\"version\":2}");

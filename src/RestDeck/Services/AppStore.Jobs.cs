@@ -13,9 +13,10 @@ namespace RestDeck.Services;
 
 /// <summary>
 /// One job for the queue. <see cref="Body"/> runs restic through its <see cref="JobRun"/> and returns the final status;
-/// it starts on the enqueuing thread and, after its first await, continues on the thread pool.
+/// it starts on the enqueuing thread and, after its first await, continues on the thread pool. <see cref="PlanId"/> is set
+/// for a run of a plan; <see cref="HistoryPlanId"/> files a job that is not a run (a dry run) under the plan's history only.
 /// </summary>
-internal sealed record JobSpec(string Type, string PlanName, string RepoId, string? PlanId, Func<JobRun, Task<JobStatus>> Body);
+internal sealed record JobSpec(string Type, string PlanName, string RepoId, string? PlanId, Func<JobRun, Task<JobStatus>> Body, string? HistoryPlanId = null);
 
 public sealed partial class AppStore
 {
@@ -117,10 +118,11 @@ public sealed partial class AppStore
         lock (_jobLock) return _active?.RepoId == repoId || _queue.Any(q => q.Spec.RepoId == repoId);
     }
 
-    /// <summary>True while a run of the plan runs or waits in the queue.</summary>
-    internal bool HasJobForPlan(string planId)
+    /// <summary>True while a run of the plan on the repo runs or waits in the queue.</summary>
+    internal bool HasJobForPlan(string planId, string repoId)
     {
-        lock (_jobLock) return _active?.PlanId == planId || _queue.Any(q => q.Spec.PlanId == planId);
+        lock (_jobLock)
+            return (_active?.PlanId == planId && _active.RepoId == repoId) || _queue.Any(q => q.Spec.PlanId == planId && q.Spec.RepoId == repoId);
     }
 
     /// <summary>Asks restic to stop (SIGINT) and shows "正在停止..." until it exits. Queued jobs still run afterwards.</summary>
@@ -179,7 +181,7 @@ public sealed partial class AppStore
     void Begin(JobSpec spec, JobRun run)
     {
         var task = new TaskRecord(run.TaskId, spec.Type, spec.PlanName, spec.RepoId, JobStatus.Running, Fmt.LocalTime(run.StartedAt),
-            "-", "-", string.Empty, new TaskStats(0, 0, 0, 0, "-", "-"), string.Empty, spec.PlanId);
+            "-", "-", string.Empty, new TaskStats(0, 0, 0, 0, "-", "-"), string.Empty, spec.PlanId ?? spec.HistoryPlanId);
         Reactive.Batch(() =>
         {
             Tasks.Value = [task, .. Tasks.Peek().Take(FileConfigStore.MaxTasks - 1)];

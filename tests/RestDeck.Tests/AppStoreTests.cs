@@ -27,7 +27,7 @@ public class AppStoreTests
         Assert.Equal(4, s.FilteredPlans().Count);
 
         s.SelectedRepo.Value = "nas-sftp-home";
-        Assert.Equal(["macbook-workspace"], s.FilteredPlans().Select(p => p.Name));
+        Assert.Equal(["docker-volumes", "macbook-workspace"], s.FilteredPlans().Select(p => p.Name)); // docker-volumes backs up there too
         Assert.Equal(["nas-sftp-home"], s.FilteredRepos().Select(r => r.Id));
 
         s.SelectedRepo.Value = "all";

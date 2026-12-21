@@ -1,10 +1,10 @@
 @* Add / edit repository dialog: connect an existing repo or create one, backend-specific fields, real connection test. *@
 <Dialog Open="@(Store.RepoEditor.Value is not null)" OnOpenChange="OnOpenChange">
-    <DialogContent Class="max-w-[min(512px,calc(100%-2rem))]">
+    <DialogContent Class="@(Ui.DialogCentered + " max-w-[min(512px,calc(100%-2rem))]")">
         @if (Store.RepoEditor.Value is { } d)
         {
             <DialogHeader>
-                <DialogTitle Class="text-base">@(d.Mode == RepoEditorMode.Edit ? $"编辑仓库: {d.Name}" : "添加存储仓库 (Add Repository)")</DialogTitle>
+                <DialogTitle Class="text-base">@Title(d)</DialogTitle>
             </DialogHeader>
 
             <div class="flex flex-col gap-3">
@@ -14,7 +14,7 @@
                 }
                 <div class="grid grid-cols-2 gap-3">
                     <Field Label="仓库名称" For="repo-name" Size="ControlSize.Small">
-                        <Input Id="repo-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: b2-offsite-backup" Size="ControlSize.Small" Disabled="@(d.Mode == RepoEditorMode.Edit || d.Busy)" />
+                        <Input Id="repo-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: b2-offsite-backup" Size="ControlSize.Small" ReadOnly="@(d.Mode == RepoEditorMode.Edit)" Disabled="@d.Busy" />
                     </Field>
                     <Field Label="后端类型 (Backend)" Size="ControlSize.Small">
                         <Select Options="@BackendOptions" Value="@d.Type" ValueChanged="SetType" Size="ControlSize.Small" Class="w-full" Disabled="@d.Busy" />
@@ -24,7 +24,7 @@
                 @if (d.Type == "S3")
                 {
                     <Field Label="Endpoint" For="repo-endpoint" Description="@AppStore.S3EndpointHint" Size="ControlSize.Small">
-                        <Input Id="repo-endpoint" Value="@d.Endpoint" ValueChanged="SetEndpoint" Placeholder="@AppStore.S3EndpointPlaceholder" Size="ControlSize.Small" Class="font-mono" Disabled="@(d.Mode == RepoEditorMode.Edit || d.Busy)" />
+                        <Input Id="repo-endpoint" Value="@d.Endpoint" ValueChanged="SetEndpoint" Placeholder="@AppStore.S3EndpointPlaceholder" Size="ControlSize.Small" Class="font-mono" ReadOnly="@(d.Mode == RepoEditorMode.Edit)" Disabled="@d.Busy" />
                     </Field>
                     <div class="grid grid-cols-2 gap-3">
                         <Field Label="Bucket" For="repo-bucket" Size="ControlSize.Small">
@@ -100,6 +100,13 @@
         new("Connect", "连接已有仓库"),
         new("Create", "新建仓库"),
     ];
+
+    static string Title(RepoDraft d) => d switch
+    {
+        { Mode: RepoEditorMode.Edit } => $"编辑仓库: {d.Name}",
+        { CopyOf: { } source } => $"复制仓库: {source}",
+        _ => "添加存储仓库 (Add Repository)",
+    };
 
     static string SaveLabel(RepoEditorMode mode) => mode switch
     {

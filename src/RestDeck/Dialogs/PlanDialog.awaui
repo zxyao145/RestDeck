@@ -1,6 +1,6 @@
 @* Plan create/edit dialog with a live "equivalent restic CLI" preview. *@
 <Dialog Open="@(Store.PlanEditor.Value is not null)" OnOpenChange="OnOpenChange">
-    <DialogContent Class="max-h-[90vh] max-w-[min(640px,calc(100%-2rem))]">
+    <DialogContent Class="@(Ui.DialogCentered + " max-h-[90vh] max-w-[min(640px,calc(100%-2rem))]")">
         @if (Store.PlanEditor.Value is { } d)
         {
             <DialogHeader>
@@ -12,10 +12,15 @@
                     <Field Label="计划名称 (Plan Name)" For="plan-name" Size="ControlSize.Small">
                         <Input Id="plan-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: docker-volumes" Size="ControlSize.Small" />
                     </Field>
-                    <Field Label="目标仓库 (Target Repo)" Size="ControlSize.Small">
-                        <Select Options="@RepoOptions()" Value="@d.Repo" ValueChanged="SetRepo" Size="ControlSize.Small" Class="w-full" />
+                    <Field Label="Cron 调度表达式" For="plan-cron" Description="@ResticCli.DescribeCron(d.Cron)" Size="ControlSize.Small">
+                        <Input Id="plan-cron" Value="@d.Cron" ValueChanged="SetCron" Placeholder="0 2 * * *" Size="ControlSize.Small" Class="font-mono" />
                     </Field>
                 </div>
+
+                <Field Label="目标仓库 (Target Repos, 可多选)" Description="每个仓库单独执行一次备份和保留策略，按「仓库管理」中的顺序依次执行" Size="ControlSize.Small">
+                    <MultiSelect Options="@RepoOptions()" Values="@d.Repos" ValuesChanged="SetRepos" Placeholder="选择一个或多个仓库" MaxVisibleChips="4"
+                                 IsClearable="false" Size="ControlSize.Small" Class="w-full" />
+                </Field>
 
                 <Field Label="源路径 (Source Paths, 每行一个)" For="plan-paths" Size="ControlSize.Small">
                     <Textarea Id="plan-paths" Value="@d.Paths" ValueChanged="SetPaths" Rows="2" Placeholder="@PathsPlaceholder" Class="@MonoTextarea" />
@@ -25,14 +30,9 @@
                     <Textarea Id="plan-excludes" Value="@d.Excludes" ValueChanged="SetExcludes" Rows="4" Placeholder="@ExcludesPlaceholder" Class="@MonoTextarea" />
                 </Field>
 
-                <div class="grid grid-cols-2 gap-3">
-                    <Field Label="标签 (Tags, 逗号分隔)" For="plan-tags" Size="ControlSize.Small">
-                        <Input Id="plan-tags" Value="@d.Tags" ValueChanged="SetTags" Placeholder="prod, docker, auto" Size="ControlSize.Small" />
-                    </Field>
-                    <Field Label="Cron 调度表达式" For="plan-cron" Description="@ResticCli.DescribeCron(d.Cron)" Size="ControlSize.Small">
-                        <Input Id="plan-cron" Value="@d.Cron" ValueChanged="SetCron" Placeholder="0 2 * * *" Size="ControlSize.Small" Class="font-mono" />
-                    </Field>
-                </div>
+                <Field Label="标签 (Tags, 逗号分隔)" For="plan-tags" Size="ControlSize.Small">
+                    <Input Id="plan-tags" Value="@d.Tags" ValueChanged="SetTags" Placeholder="prod, docker, auto" Size="ControlSize.Small" />
+                </Field>
 
                 <div class="flex flex-col gap-1.5">
                     <text class="text-xs font-medium">快照保留策略 (Retention Policy / Forget)</text>
@@ -75,7 +75,7 @@
     const string ExcludesPlaceholder = "# 可直接粘贴整份规则, # 开头为注释\nnode_modules\n*.log\n!important.log";
     const string MonoTextarea = "font-mono text-xs";
 
-    IReadOnlyList<SelectOption> RepoOptions() => Store.Repos.Value.Select(r => new SelectOption(r.Id, $"{r.Name} ({r.Label})")).ToArray();
+    IReadOnlyList<SelectOption> RepoOptions() => Store.Repos.Value.Select(r => new SelectOption(r.Id, r.Name)).ToArray(); // chips truncate long labels
 
     string ExcludeHint(PlanDraft d)
     {
@@ -96,7 +96,7 @@
     static int ToInt(double v) => v >= 0 ? (int)v : 0;
 
     void SetName(string v) => Store.EditPlan(x => x with { Name = v ?? string.Empty });
-    void SetRepo(string v) => Store.EditPlan(x => x with { Repo = v ?? string.Empty });
+    void SetRepos(IReadOnlyList<string> v) => Store.EditPlan(x => x with { Repos = v ?? [] });
     void SetPaths(string v) => Store.EditPlan(x => x with { Paths = v ?? string.Empty });
     void SetExcludes(string v) => Store.EditPlan(x => x with { Excludes = v ?? string.Empty });
     void SetTags(string v) => Store.EditPlan(x => x with { Tags = v ?? string.Empty });

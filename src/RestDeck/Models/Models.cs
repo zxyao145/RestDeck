@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace RestDeck.Models;
 
@@ -25,10 +26,17 @@ public sealed record Repository(
 
 public sealed record Retention(int Last, int Daily, int Weekly, int Monthly);
 
+/// <summary>
+/// A plan's latest finished backup on one of its repos (dry runs excluded): <see cref="Status"/> is ok, warning, stopped,
+/// failed or never; <see cref="TaskId"/> is null when the plan never ran there.
+/// </summary>
+public sealed record PlanRepoStatus(string RepoId, string Status, string LastRun, string? TaskId, string DataAdded);
+
+/// <summary>A plan card. <see cref="Status"/> is the worst of <see cref="Repos"/>, or "invalid" for a cron that never fires.</summary>
 public sealed record BackupPlan(
     string Id,
     string Name,
-    string Repo,
+    IReadOnlyList<PlanRepoStatus> Repos,
     IReadOnlyList<string> Paths,
     IReadOnlyList<string> Excludes,
     string Cron,
@@ -36,11 +44,11 @@ public sealed record BackupPlan(
     Retention Retention,
     IReadOnlyList<string> Tags,
     string Status,
-    string LastRun,
     string NextRun)
 {
     public string SearchText =>
-        string.Join(' ', Id, Name, Repo, string.Join(' ', Paths), string.Join(' ', Excludes), Cron, CronHuman, string.Join(' ', Tags), Status, LastRun, NextRun)
+        string.Join(' ', Id, Name, string.Join(' ', Repos.Select(r => r.RepoId)), string.Join(' ', Paths), string.Join(' ', Excludes), Cron, CronHuman,
+                string.Join(' ', Tags), Status, NextRun)
             .ToLowerInvariant();
 }
 

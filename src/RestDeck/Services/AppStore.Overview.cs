@@ -38,7 +38,7 @@ public sealed partial class AppStore
         var snapshotTimes = FilteredSnapshots().Select(s => TryParseTime(s.Time)).OfType<DateTimeOffset>().ToList();
         if (snapshotTimes.Count > 0) latest = Fmt.Relative(snapshotTimes.Max(), now);
 
-        int unhealthy = plans.Count(p => p.Status is not ("ok" or "never"));
+        int unhealthy = plans.Count(p => PlanStatusInScope(p) is not ("ok" or "never"));
         var dues = plans.Select(p => _due.TryGetValue(p.Id ?? string.Empty, out var e) ? (DateTimeOffset?)e.Due : null).OfType<DateTimeOffset>().ToList();
         string nextRun = dues.Count > 0 ? dues.Min().ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) : "无";
 

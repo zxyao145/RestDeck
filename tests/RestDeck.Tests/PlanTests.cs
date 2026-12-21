@@ -11,8 +11,9 @@ public class PlanTests
     static readonly RepoConfig R2 = new("r2", "Local", "/tmp/r2", "pw");
     static readonly RepoConfig R3 = new("r3", "Local", "/tmp/r3", "pw");
 
-    static PlanConfig Plan(string id, string name, string repo = "r1", string[]? paths = null, string[]? excludes = null, Retention? keep = null) =>
-        new(id, name, repo, paths ?? ["/src"], excludes ?? [], "0 2 * * *", keep ?? new Retention(5, 0, 0, 0), []);
+    static PlanConfig Plan(string id, string name, string repo = "r1", string[]? paths = null, string[]? excludes = null, Retention? keep = null,
+        string[]? repos = null) =>
+        new(id, name, repos ?? [repo], paths ?? ["/src"], excludes ?? [], "0 2 * * *", keep ?? new Retention(5, 0, 0, 0), []);
 
     static (AppStore Store, FakeResticRunner Runner, MemoryConfigStore Config) Create(
         IReadOnlyList<RepoConfig> repos, IReadOnlyList<PlanConfig> plans, IReadOnlyList<string>? globals = null,
@@ -31,8 +32,11 @@ public class PlanTests
 
     static IEnumerable<string?> Toasts(AppStore s) => s.Toasts.Peek().Select(t => t.Title);
 
-    static TaskRecord Task(string id, string? planId, JobStatus status, string time) =>
-        new(id, "backup", "docs", "r1", status, time, "1.0s", "0 B", "restic backup", new TaskStats(0, 0, 0, 0, "0 B", "0 B"), "", planId);
+    static TaskRecord Task(string id, string? planId, JobStatus status, string time, string repo = "r1", string type = "backup", string dataAdded = "0 B") =>
+        new(id, type, "docs", repo, status, time, "1.0s", dataAdded, "restic backup", new TaskStats(0, 0, 0, 0, dataAdded, "0 B"), "", planId);
+
+    /// <summary>"&lt;repo path&gt; &lt;subcommand&gt;" of each job call, in order.</summary>
+    static List<string> RepoCalls(FakeResticRunner runner) => JobCalls(runner).Select(c => c.Args[1] + " " + c.Args[2]).ToList();
 
     [Fact]
     public void New_plan_draft_defaults()
@@ -43,7 +47,8 @@ public class PlanTests
         var d = s.PlanEditor.Value!;
         Assert.True(d.IsNew);
         Assert.StartsWith("plan-", d.Id);
-        Assert.Equal(("", "r1", "", "", "", "0 2 * * *"), (d.Name, d.Repo, d.Paths, d.Excludes, d.Tags, d.Cron));
+        Assert.Equal(("", "", "", "", "0 2 * * *"), (d.Name, d.Paths, d.Excludes, d.Tags, d.Cron));
+        Assert.Equal(["r1"], d.Repos);
         Assert.Equal((5, 7, 4, 12), (d.KeepLast, d.KeepDaily, d.KeepWeekly, d.KeepMonthly));
         Assert.Null(d.Error);
 
@@ -67,8 +72,8 @@ public class PlanTests
 
         Assert.Equal("请填写计划名称", Save(d => d with { Name = "  ", Paths = "/a" }));
         Assert.Equal("计划名称已存在", Save(d => d with { Name = " docs " }));
-        Assert.Equal("请选择目标仓库", Save(d => d with { Name = "etc", Repo = "gone" }));
-        Assert.Equal("请至少填写一个源路径", Save(d => d with { Repo = "r1", Paths = " \n " }));
+        Assert.Equal("请选择目标仓库", Save(d => d with { Name = "etc", Repos = ["gone"] }));
+        Assert.Equal("请至少填写一个源路径", Save(d => d with { Repos = ["r1"], Paths = " \n " }));
         Assert.Equal("源路径必须是绝对路径或以 ~/ 开头：docs", Save(d => d with { Paths = "/etc\ndocs" }));
         Assert.Single(config.Config.Plans); // nothing was saved
 
@@ -78,7 +83,8 @@ public class PlanTests
         Assert.Null(Save(d => d with { Cron = "not a cron" })); // an invalid cron still saves
         Assert.Null(s.PlanEditor.Value);
         var saved = config.Config.Plans[^1];
-        Assert.Equal(("etc", "r1", "not a cron"), (saved.Name, saved.Repo, saved.Cron));
+        Assert.Equal(("etc", "not a cron"), (saved.Name, saved.Cron));
+        Assert.Equal(["r1"], saved.Repos);
         Assert.Equal(["/etc", "~/notes"], saved.Paths);
 
         s.OpenPlanEditor("p1"); // a plan keeps its own name when edited
@@ -134,7 +140,8 @@ public class PlanTests
         s.SavePlan();
 
         var saved = Assert.Single(config.Config.Plans);
-        Assert.Equal((id, "photos", "r1", "0 2 * * *", new Retention(3, 7, 4, 12)), (saved.Id, saved.Name, saved.Repo, saved.Cron, saved.Retention));
+        Assert.Equal((id, "photos", "0 2 * * *", new Retention(3, 7, 4, 12)), (saved.Id, saved.Name, saved.Cron, saved.Retention));
+        Assert.Equal(["r1"], saved.Repos);
         Assert.Equal(["~/Pictures", "/Volumes/x"], saved.Paths);
         Assert.Equal(["*.tmp"], saved.Excludes);
         Assert.Equal(["a", "b"], saved.Tags);
@@ -223,7 +230,7 @@ public class PlanTests
         Assert.Equal("restdeck-plan=p1", After(backup, "--tag"));
 
         var t = Assert.Single(s.Tasks.Value);
-        Assert.Equal(("backup --dry-run", (string?)null, "docs", "r1", JobStatus.Success), (t.Type, t.PlanId, t.Plan, t.Repo, t.Status));
+        Assert.Equal(("backup --dry-run", "p1", "docs", "r1", JobStatus.Success), (t.Type, t.PlanId, t.Plan, t.Repo, t.Status)); // in the plan's history
         Assert.Equal(backup.Display, t.Command);
         Assert.Contains("Would add to the repository: 5.96 GiB", t.Logs);
         Assert.DoesNotContain("saved", t.Logs); // restic reports a snapshot id for a dry run too
@@ -246,7 +253,7 @@ public class PlanTests
 
         Assert.Equal(["backup --dry-run", "backup"], s.Tasks.Value.Reverse().Select(t => t.Type));
         var p1 = s.Plans.Value.Single();
-        Assert.Equal(("ok", "刚刚"), (p1.Status, p1.LastRun));
+        Assert.Equal(("ok", "刚刚"), (p1.Status, p1.Repos.Single().LastRun));
         Assert.Single(s.Overview().Chart); // the chart shows the real backup only
     }
 
@@ -260,7 +267,7 @@ public class PlanTests
         await s.WhenIdle();
 
         var p1 = s.Plans.Value.Single();
-        Assert.Equal(("never", "从未执行"), (p1.Status, p1.LastRun));
+        Assert.Equal(("never", "从未执行"), (p1.Status, p1.Repos.Single().LastRun));
         Assert.Empty(s.Overview().Chart);
     }
 
@@ -369,25 +376,248 @@ public class PlanTests
     }
 
     [Fact]
-    public async Task Queued_run_fails_when_the_plan_moved_to_another_repo()
+    public async Task Queued_job_for_a_repo_removed_from_the_plan_is_cancelled()
     {
-        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs")]);
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])]);
         runner.Hold = true;
         Assert.True(s.RunJob("check", "Repository Check", "r1"));
         Assert.True(s.RunPlan("p1", scheduled: true));
+        Assert.Equal(2, s.QueueLength.Value);
 
         s.OpenPlanEditor("p1");
-        s.EditPlan(d => d with { Repo = "r2" });
+        s.EditPlan(d => d with { Repos = ["r1"] });
         s.SavePlan();
 
         runner.Hold = false;
         runner.Release(); // the check
         await s.WhenIdle();
 
-        Assert.Equal(["check"], JobCalls(runner).Select(c => c.Args[2]));
+        Assert.Equal(["/tmp/r1 check", "/tmp/r1 backup", "/tmp/r1 forget"], RepoCalls(runner));
         var t = s.Tasks.Value[0];
-        Assert.Equal(("p1", JobStatus.Failed), (t.PlanId, t.Status));
-        Assert.Contains("计划的目标仓库已更改，请重新执行", t.Logs);
+        Assert.Equal(("r2", "p1", JobStatus.Cancelled), (t.Repo, t.PlanId, t.Status));
+        Assert.Contains("计划已不再备份到仓库 r2，任务取消", t.Logs);
+    }
+
+    [Fact]
+    public async Task Run_now_queues_one_job_per_repo_in_config_order()
+    {
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r2", "r1"])]);
+        runner.Hold = true;
+
+        Assert.True(s.RunPlan("p1"));
+        Assert.Equal(1, s.QueueLength.Value);
+        for (int i = 0; i < 4; i++) runner.Release(); // backup + forget on each repo
+        await s.WhenIdle();
+
+        Assert.Equal(["/tmp/r1 backup", "/tmp/r1 forget", "/tmp/r2 backup", "/tmp/r2 forget"], RepoCalls(runner));
+        Assert.All(JobCalls(runner), c => Assert.Contains("restdeck-plan=p1", c.Args));
+        Assert.Equal([("r2", JobStatus.Success), ("r1", JobStatus.Success)], s.Tasks.Value.Select(t => (t.Repo, t.Status)));
+        Assert.All(s.Tasks.Value, t => Assert.Equal(("p1", "backup"), (t.PlanId, t.Type)));
+    }
+
+    [Fact]
+    public async Task One_repo_failing_does_not_affect_the_other()
+    {
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])]);
+        runner.Respond = c => c.Args[1] == "/tmp/r1" && c.Args.Contains("backup") ? new FakeReply(1, Stderr: "Fatal: unable to open repository") : new FakeReply();
+
+        Assert.True(s.RunPlan("p1"));
+        await s.WhenIdle();
+
+        Assert.Equal(["/tmp/r1 backup", "/tmp/r2 backup", "/tmp/r2 forget"], RepoCalls(runner)); // no forget on the failed repo
+        Assert.Equal([("r2", JobStatus.Success), ("r1", JobStatus.Failed)], s.Tasks.Value.Select(t => (t.Repo, t.Status)));
+        var rows = s.Plans.Value.Single().Repos;
+        Assert.Equal([("r1", "failed"), ("r2", "ok")], rows.Select(r => (r.RepoId, r.Status)));
+    }
+
+    [Fact]
+    public async Task Stopping_one_repo_does_not_cancel_the_next()
+    {
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])]);
+        runner.Hold = true;
+
+        Assert.True(s.RunPlan("p1"));
+        s.StopActiveJob(); // the r1 backup
+        // A release before the cancelled wait has unwound would be handed to it (SemaphoreSlim removes a cancelled waiter
+        // asynchronously): wait until the r1 call has ended, then let the r2 backup + forget through.
+        for (int i = 0; i < 500 && runner.CancelledCalls.Count == 0; i++) await System.Threading.Tasks.Task.Delay(10);
+        for (int i = 0; i < 2; i++) runner.Release();
+        await s.WhenIdle();
+
+        Assert.Equal([("r2", JobStatus.Success), ("r1", JobStatus.Cancelled)], s.Tasks.Value.Select(t => (t.Repo, t.Status)));
+        Assert.Equal(["/tmp/r1 backup", "/tmp/r2 backup", "/tmp/r2 forget"], RepoCalls(runner));
+    }
+
+    [Fact]
+    public async Task Missing_repo_fails_only_its_own_job()
+    {
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs", repos: ["gone", "r1"])]); // a hand-edited config
+
+        Assert.True(s.RunPlan("p1"));
+        await s.WhenIdle();
+
+        Assert.Equal([("gone", JobStatus.Failed), ("r1", JobStatus.Success)], s.Tasks.Value.Select(t => (t.Repo, t.Status)));
+        Assert.Contains("仓库 gone 不存在", s.Tasks.Value[0].Logs);
+        Assert.Equal(["/tmp/r1 backup", "/tmp/r1 forget"], RepoCalls(runner));
+    }
+
+    [Fact]
+    public async Task Scheduled_run_skips_only_the_busy_repo()
+    {
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])]);
+        runner.Hold = true;
+
+        Assert.True(s.RunPlan("p1", onlyRepo: "r1"));
+        Assert.True(s.RunPlan("p1", scheduled: true)); // r1 is running: only r2 is queued
+        Assert.Equal(1, s.QueueLength.Value);
+        Assert.False(s.RunPlan("p1", scheduled: true)); // r1 running and r2 queued: nothing new
+        Assert.Equal(1, s.QueueLength.Value);
+        for (int i = 0; i < 4; i++) runner.Release();
+        await s.WhenIdle();
+
+        Assert.Equal(["r2", "r1"], s.Tasks.Value.Select(t => t.Repo));
+    }
+
+    [Fact]
+    public async Task Quick_backup_in_repo_scope_runs_only_that_repo()
+    {
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"]), Plan("p2", "photos", "r1")]);
+
+        s.SelectedRepo.Value = "r2";
+        s.TriggerQuickBackup();
+        await s.WhenIdle();
+        var t = Assert.Single(s.Tasks.Value);
+        Assert.Equal(("p1", "r2"), (t.PlanId, t.Repo));
+
+        s.SelectedRepo.Value = "all";
+        s.TriggerQuickBackup();
+        await s.WhenIdle();
+        Assert.Equal([("p2", "r1"), ("p1", "r2"), ("p1", "r1"), ("p1", "r2")], s.Tasks.Value.Select(x => (x.PlanId!, x.Repo)));
+    }
+
+    [Fact]
+    public void Plan_card_rows_and_worst_status()
+    {
+        var now = Fmt.ParseLocalTime("2026-12-18 12:00:00");
+        var (s, _, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])],
+            tasks:
+            [
+                Task("t4", "p1", JobStatus.Failed, "2026-12-18 11:30:00", repo: "r1", type: "backup --dry-run"), // a dry run is not a run
+                Task("t3", "p1", JobStatus.Failed, "2026-12-18 10:00:00", repo: "r2"),
+                Task("t2", "p1", JobStatus.Success, "2026-12-18 09:00:00", repo: "r1", dataAdded: "120 MiB"),
+                Task("t1", "p1", JobStatus.Success, "2026-12-17 09:00:00", repo: "r2"),
+            ],
+            now: () => now);
+
+        var p = s.Plans.Value.Single();
+        Assert.Equal("failed", p.Status);
+        Assert.Equal([new PlanRepoStatus("r1", "ok", "3 小时前", "t2", "120 MiB"), new PlanRepoStatus("r2", "failed", "2 小时前", "t3", "0 B")], p.Repos);
+        Assert.Equal(p.Repos, s.PlanRows(p));
+        Assert.Equal("failed", s.PlanStatusInScope(p));
+
+        s.SelectedRepo.Value = "r1";
+        Assert.Equal(["r1"], s.PlanRows(p).Select(r => r.RepoId));
+        Assert.Equal("ok", s.PlanStatusInScope(p));
+    }
+
+    [Fact]
+    public void Plan_card_row_for_a_repo_never_run()
+    {
+        var (s, _, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])],
+            tasks: [Task("t1", "p1", JobStatus.Warning, "2026-12-18 09:00:00", repo: "r1")]);
+        var p = s.Plans.Value.Single();
+        Assert.Equal(new PlanRepoStatus("r2", "never", "从未执行", null, ""), p.Repos[1]);
+        Assert.Equal("warning", p.Status); // warning beats never
+    }
+
+    [Fact]
+    public async Task A_stopped_run_reads_stopped_on_its_card_row()
+    {
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs")]);
+        runner.Respond = c =>
+        {
+            if (c.Args.Contains("backup")) s.StopActiveJob();
+            return new FakeReply();
+        };
+        s.RunPlan("p1");
+        await s.WhenIdle();
+
+        var p = s.Plans.Value.Single();
+        Assert.Equal("stopped", p.Repos.Single().Status);
+        Assert.Equal("stopped", p.Status);
+    }
+
+    [Fact]
+    public void Stopped_ranks_with_warning_below_failed()
+    {
+        var (s, _, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])],
+            tasks: [Task("t2", "p1", JobStatus.Cancelled, "2026-12-18 10:00:00", repo: "r2"), Task("t1", "p1", JobStatus.Failed, "2026-12-18 09:00:00")]);
+        Assert.Equal("failed", s.Plans.Value.Single().Status);
+    }
+
+    [Fact]
+    public void A_plan_without_repos_says_so_and_does_not_block_quick_backup()
+    {
+        var (s, runner, _) = Create([R1], [Plan("p0", "empty", repos: []), Plan("p1", "docs")]); // a hand-edited config
+
+        Assert.False(s.RunPlan("p0"));
+        Assert.Contains("计划 empty 没有目标仓库，请编辑计划后再执行", Toasts(s));
+
+        s.TriggerQuickBackup();
+        var t = Assert.Single(s.Tasks.Value);
+        Assert.Equal("p1", t.PlanId);
+    }
+
+    [Fact]
+    public async Task Delete_drops_queued_dry_runs()
+    {
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])]);
+        runner.Hold = true;
+        Assert.True(s.DryRunPlan("p1")); // r1 runs, r2 waits
+        Assert.Equal(1, s.QueueLength.Value);
+
+        s.DeletePlan("p1");
+        s.AcceptConfirm();
+        Assert.Equal(0, s.QueueLength.Value);
+
+        runner.Release();
+        await s.WhenIdle();
+        Assert.Equal(["r1"], s.Tasks.Value.Select(x => x.Repo));
+    }
+
+    [Fact]
+    public async Task Dry_run_of_a_two_repo_plan_runs_on_each_repo()
+    {
+        var (s, runner, _) = Create([R1, R2], [Plan("p1", "docs", repos: ["r1", "r2"])]);
+        runner.Respond = _ => new FakeReply(Lines: [DryRunSummaryLine]);
+        Assert.True(s.DryRunPlan("p1"));
+        await s.WhenIdle();
+
+        Assert.Equal(["/tmp/r1 backup", "/tmp/r2 backup"], RepoCalls(runner));
+        Assert.All(JobCalls(runner), c => Assert.Contains("--dry-run", c.Args));
+        Assert.All(s.Tasks.Value, t => Assert.Equal(("backup --dry-run", "p1"), (t.Type, t.PlanId)));
+    }
+
+    [Fact]
+    public void Editor_multi_repo_save_preview_and_validation()
+    {
+        var (s, _, config) = Create([R1, R2], []);
+        s.OpenPlanEditor();
+        s.EditPlan(d => d with { Name = "docs", Paths = "/a", Repos = [] });
+        s.SavePlan();
+        Assert.Equal("请选择目标仓库", s.PlanEditor.Value!.Error);
+
+        s.EditPlan(d => d with { Repos = ["r2", "r1"] });
+        string preview = s.PlanPreview(s.PlanEditor.Value!);
+        Assert.StartsWith("# → r1\n", preview);
+        Assert.Contains("\n\n# → r2\n", preview);
+        Assert.Contains("-r /tmp/r2 backup", preview);
+
+        s.SavePlan();
+        var saved = Assert.Single(config.Config.Plans);
+        Assert.Equal(["r1", "r2"], saved.Repos); // config order, not click order
+        s.OpenPlanEditor(saved.Id);
+        Assert.Equal(["r1", "r2"], s.PlanEditor.Value!.Repos);
     }
 
     [Fact]
@@ -482,7 +712,7 @@ public class PlanTests
         s.OpenPlanEditor();
         s.EditPlan(d => d with
         {
-            Name = "my docs", Repo = "r2", Paths = "~/Documents/我的 文件\n/etc", Excludes = "*.log\n!keep.log", Tags = "docs, mac",
+            Name = "my docs", Repos = ["r2"], Paths = "~/Documents/我的 文件\n/etc", Excludes = "*.log\n!keep.log", Tags = "docs, mac",
             KeepLast = 3, KeepDaily = 0,
         });
         string preview = s.PlanPreview(s.PlanEditor.Value!);
@@ -609,15 +839,15 @@ public class PlanTests
             now: () => now);
 
         var p1 = s.Plans.Value.Single(p => p.Id == "p1");
-        Assert.Equal(("failed", "2 小时前"), (p1.Status, p1.LastRun));
+        Assert.Equal(("failed", "2 小时前"), (p1.Status, p1.Repos.Single().LastRun));
         var p2 = s.Plans.Value.Single(p => p.Id == "p2");
-        Assert.Equal(("never", "从未执行"), (p2.Status, p2.LastRun));
+        Assert.Equal(("never", "从未执行"), (p2.Status, p2.Repos.Single().LastRun));
 
         runner.Respond = c => c.Args.Contains("backup") ? new FakeReply(3) : new FakeReply();
         s.RunPlan("p2");
         await s.WhenIdle();
         p2 = s.Plans.Value.Single(p => p.Id == "p2");
-        Assert.Equal(("warning", "刚刚"), (p2.Status, p2.LastRun));
+        Assert.Equal(("warning", "刚刚"), (p2.Status, p2.Repos.Single().LastRun));
 
         runner.Respond = _ => new FakeReply();
         s.RunPlan("p1");
@@ -650,7 +880,7 @@ public class PlanTests
         s.TriggerQuickBackup();
         s.OpenPlanEditor();
         s.RunPolicyPrune();
-        s.PlanPreview(new PlanDraft("plan-1", true, "", "gone", "", "", "", "0 2 * * *", 5, 7, 4, 12));
+        s.PlanPreview(new PlanDraft("plan-1", true, "", ["gone"], "", "", "", "0 2 * * *", 5, 7, 4, 12));
 
         Assert.Null(s.PlanEditor.Value);
         Assert.Empty(JobCalls(runner));

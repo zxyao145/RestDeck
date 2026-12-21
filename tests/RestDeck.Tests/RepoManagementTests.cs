@@ -8,7 +8,7 @@ public class RepoManagementTests
     static readonly RepoConfig R1 = new("r1", "Local", "/tmp/r1", "pw");
     const string Version2 = """{"version":2}""";
 
-    static PlanConfig Plan(string name, string repo) => new("p-id", name, repo, ["/etc"], [], "0 3 * * *", new Retention(1, 1, 1, 1), []);
+    static PlanConfig Plan(string name, string repo) => new("p-id", name, [repo], ["/etc"], [], "0 3 * * *", new Retention(1, 1, 1, 1), []);
 
     static (AppStore Store, FakeResticRunner Runner, MemoryConfigStore Config) Create(params PlanConfig[] plans)
     {
@@ -402,7 +402,7 @@ public class RepoManagementTests
     {
         var (s, runner, config) = Create(Plan("p-name", "r1"));
         s.RemoveRepo("r1");
-        Assert.Contains("仓库 r1 仍被计划 p-name 使用，请先删除这些计划", Toasts(s));
+        Assert.Contains("仓库 r1 是计划 p-name 唯一的目标仓库，请先修改或删除这些计划", Toasts(s));
         Assert.Null(s.Confirm.Value);
 
         var (s2, runner2, _) = Create();
@@ -414,6 +414,22 @@ public class RepoManagementTests
         runner2.Release();
         await s2.WhenIdle();
         Assert.Single(config.Config.Repos);
+    }
+
+    [Fact]
+    public void Remove_a_shared_target_detaches_it_from_its_plans()
+    {
+        var r2 = new RepoConfig("r2", "Local", "/tmp/r2", "pw");
+        var (s, _, config, _) = StoreFactory.Create(new AppConfig("host-a", null, [R1, r2],
+            [Plan("docs", "r1") with { Repos = ["r1", "r2"] }, Plan("photos", "r2") with { Id = "p-2" }], []));
+
+        s.RemoveRepo("r1");
+        Assert.Contains("将从计划 docs 中移除该仓库", s.Confirm.Value!.Message);
+        s.AcceptConfirm();
+
+        Assert.Equal(["r2"], config.Config.Repos.Select(r => r.Id));
+        Assert.Equal([["r2"], ["r2"]], config.Config.Plans.Select(p => p.Repos.ToArray()));
+        Assert.Equal(["r2"], s.Plans.Value.Single(p => p.Name == "docs").Repos.Select(r => r.RepoId));
     }
 
     [Fact]
@@ -545,5 +561,61 @@ public class RepoManagementTests
         await s.TestRepoConnection();
         s.EditRepo(d => d with { Name = "renamed" });
         Assert.Equal(RepoTestState.Ok, s.RepoEditor.Value!.Test);
+    }
+    [Fact]
+    public void Copy_prefills_every_s3_field_in_create_mode()
+    {
+        var (s, _, _) = CreateWith(Oss);
+        s.OpenRepoCopy("oss");
+
+        var d = s.RepoEditor.Value!;
+        Assert.Equal((RepoEditorMode.Create, "oss-copy", "oss", "S3"), (d.Mode, d.Name, d.CopyOf, d.Type));
+        Assert.Equal((Oss.Uri, "https://oss-cn-hangzhou.aliyuncs.com", "old-bucket", "mac"), (d.Uri, d.Endpoint, d.Bucket, d.RepoPath));
+        Assert.Equal(("AK", "SK", "pw"), (d.AccessKeyId, d.SecretAccessKey, d.Password));
+        Assert.Equal((RepoTestState.None, (string?)null, false), (d.Test, d.Message, d.Busy));
+    }
+
+    [Fact]
+    public void Copy_prefills_an_sftp_repo_with_its_key()
+    {
+        var sftp = new RepoConfig("nas", "SFTP", "sftp:me@nas:/restic", "pw2", SshKeyPath: "~/.ssh/id_nas");
+        var (s, _, _) = CreateWith(sftp);
+        s.OpenRepoCopy("nas");
+
+        var d = s.RepoEditor.Value!;
+        Assert.Equal(("nas-copy", "SFTP", "sftp:me@nas:/restic", "~/.ssh/id_nas", "pw2"), (d.Name, d.Type, d.Uri, d.SshKeyPath, d.Password));
+        Assert.Equal(RepoEditorMode.Create, d.Mode);
+    }
+
+    [Fact]
+    public void Copy_name_is_unique()
+    {
+        var (s, _, _, _) = StoreFactory.Create(new AppConfig("host-a", null,
+            [R1, R1 with { Id = "r1-copy" }, R1 with { Id = "r1-copy-2" }], [], []));
+        s.OpenRepoCopy("r1");
+        Assert.Equal("r1-copy-3", s.RepoEditor.Value!.Name);
+    }
+
+    [Fact]
+    public async Task Copy_saves_like_add_and_leaves_the_original()
+    {
+        var (s, runner, config) = Create();
+        s.OpenRepoCopy("r1");
+        s.EditRepo(d => d with { Uri = "/tmp/r1-second" });
+
+        await s.SaveRepo();
+
+        Assert.Contains(runner.Calls, c => c.Call.Args.Contains("init") && c.Repo.Uri == "/tmp/r1-second");
+        Assert.Null(s.RepoEditor.Value);
+        Assert.Equal([("r1", "/tmp/r1"), ("r1-copy", "/tmp/r1-second")], config.Config.Repos.Select(r => (r.Id, r.Uri)));
+        Assert.Equal("pw", config.Config.Repos[1].Password);
+    }
+
+    [Fact]
+    public void Copy_of_an_unknown_repo_does_nothing()
+    {
+        var (s, _, _) = Create();
+        s.OpenRepoCopy("gone");
+        Assert.Null(s.RepoEditor.Value);
     }
 }

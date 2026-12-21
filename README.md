@@ -21,8 +21,8 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 ## 配置与数据
 
 - **配置目录**：默认 `~/.config/restdeck/`；设置环境变量 `RESTDECK_CONFIG_DIR` 可以换一个目录（空值视为未设置）。目录权限 `700`，文件权限 `600`，每次修改后立即原子写入。
-  - `config.json`：仓库、计划、全局排除规则、可选的 restic 路径（`resticPath`），以及首次启动时记录的主机名（备份一律带 `--host <该值>`）。无法解析时改名为 `config.json.broken-<时间>`，以空配置启动并提示。
-  - `tasks.json`：任务历史，最多 200 条，每条日志保留末尾 2000 行。
+  - `config.json`：仓库、计划、全局排除规则、可选的 restic 路径（`resticPath`），以及首次启动时记录的主机名（备份一律带 `--host <该值>`）。无法解析时改名为 `config.json.broken-<时间>`，以空配置启动并提示。计划的目标仓库保存在 `repos` 列表中；旧版本写的单个 `repo` 字段在读取时自动转成只有一项的列表，下次保存时只写 `repos`。
+  - `tasks.json`：任务历史，最多 200 条，每条日志保留末尾 2000 行。可在「任务与日志」中删除单条、多选删除或清空当前筛选出的记录（运行中的任务除外）。
   - `excludes/`：规则较多或含 `!` 时生成的排除规则文件。
   - `instance.lock`：同一个配置目录只能打开一个 RestDeck，第二个实例只显示"RestDeck 已在运行中"提示窗口。
 - **密码明文保存**：仓库密码、Access Key、Secret 以明文写在 `config.json` 中（不使用钥匙串），只靠文件权限保护。执行时通过环境变量传给 restic，不出现在命令预览、任务日志和 Toast 中。S3 仓库运行 restic 时会去掉从终端继承的 `AWS_SESSION_TOKEN`、`AWS_SECURITY_TOKEN`、`AWS_PROFILE`，只用仓库自己的 Key。
@@ -48,7 +48,7 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 | `src/RestDeck/Dialogs/` | 计划编辑、恢复、仓库（连接/新建/编辑）、确认弹窗；快照文件浏览抽屉 |
 | `src/RestDeck/Components/` | 侧栏、顶栏、任务横幅、状态徽标；第二个实例的提示窗口（`AlreadyRunning.awaui`） |
 | `src/RestDeck/Services/AppStore.cs` | 状态（`State<T>`）、配置读写与通用行为 |
-| `src/RestDeck/Services/AppStore.*.cs` | `Jobs` 任务队列、进度、停止与退出处理；`Repos` 仓库刷新与增删改；`Plans` 计划与保留策略；`Snapshots` 浏览、恢复与 Forget；`Schedule` 定时调度；`Overview` 概览统计 |
+| `src/RestDeck/Services/AppStore.*.cs` | `Jobs` 任务队列、进度、停止与退出处理；`Repos` 仓库刷新、增删改与复制；`Plans` 计划（多仓库拆分执行）与保留策略；`Tasks` 任务历史的筛选、多选与删除；`Snapshots` 浏览、恢复与 Forget；`Schedule` 定时调度；`Overview` 概览统计 |
 | `src/RestDeck/Services/ConfigStore.cs` | `config.json` / `tasks.json` 持久化与单实例锁（`FileConfigStore`）；内存实现 `MemoryConfigStore` |
 | `src/RestDeck/Services/ResticRunner.cs` | 查找 restic、以子进程运行（凭据走环境变量、stdin 关闭）、SIGINT 停止 |
 | `src/RestDeck/Services/ResticCli.cs` | restic 参数构造与命令预览、Cron 描述、路径工具 |
@@ -65,6 +65,7 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
 
 ## 保留策略
 
+- 一个计划可以备份到多个仓库：每次执行按「仓库管理」中的仓库顺序，为每个仓库排一个独立任务（备份，成功后对该仓库执行保留策略）。某个仓库失败、有警告或被停止，不影响其他仓库；计划卡片按仓库分行显示各自最近一次的结果。
 - 计划的每次备份都带标签 `restdeck-plan=<计划 ID>`，保留策略只对带这个标签的快照执行：`restic forget --tag restdeck-plan=<计划 ID> --keep-... --prune`。所以一个计划的策略不会删除其他计划的快照，也不会动用命令行或其他工具做的快照（它们没有这个标签），即使主机和路径相同。
 - 前缀 `restdeck-plan=` 保留给 RestDeck：计划的标签不能以它开头。手工编辑 `config.json` 时，计划 ID 为空的计划照常备份但跳过保留策略清理；ID 含逗号、空白或与其他计划重复的计划不会执行。
 

@@ -75,6 +75,7 @@
                     <text class="text-xs text-muted tabular-nums">@r.SnapshotsCount 个快照</text>
                     <div class="flex items-center gap-1.5">
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenRepoEditor(r.Id))">编辑</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenRepoCopy(r.Id))">复制</Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RemoveRepo(r.Id))">移除</Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.CheckRepo(r.Id))">Check 校验</Button>
                         <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.PruneRepo(r.Id))">Prune 清理</Button>

@@ -56,7 +56,7 @@ public sealed class QuitHookTests : IDisposable
         using (var fs = File.Create(Path.Combine(src, "big.bin")))
             for (int i = 0; i < 200; i++) { RandomNumberGenerator.Fill(buf); fs.Write(buf); }
         new FileConfigStore(Path.Combine(_tmp, "cfg")).SaveConfig(new AppConfig("quit-host", null, [repo],
-            [new PlanConfig(QuitProbe.PlanId, "quit", "local", [src], [], "0 0 1 1 *", new Retention(0, 0, 0, 0), [])], []));
+            [new PlanConfig(QuitProbe.PlanId, "quit", ["local"], [src], [], "0 0 1 1 *", new Retention(0, 0, 0, 0), [])], []));
 
         var (exitCode, output) = await RunProbe(_tmp, mode);
 

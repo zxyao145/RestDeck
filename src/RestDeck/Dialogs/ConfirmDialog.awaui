@@ -1,6 +1,6 @@
 @* Confirmation for destructive actions, driven by Store.Confirm. *@
 <Dialog Open="@(Store.Confirm.Value is not null)" OnOpenChange="OnOpenChange">
-    <DialogContent Class="max-w-[min(420px,calc(100%-2rem))]">
+    <DialogContent Class="@(Ui.DialogCentered + " max-w-[min(420px,calc(100%-2rem))]")">
         @if (Store.Confirm.Value is { } c)
         {
             <DialogHeader>

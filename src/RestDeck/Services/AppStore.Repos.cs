@@ -27,6 +27,9 @@ public sealed record RepoDraft(
     public string Bucket { get; init; } = "";
     public string RepoPath { get; init; } = "";
 
+    /// <summary>The repo this draft was copied from ("复制"), for the dialog title; null for a plain add or edit.</summary>
+    public string? CopyOf { get; init; }
+
     /// <summary>Edit, after a test or save found no repo at the edited location: saving now runs <c>restic init</c> there.</summary>
     public bool OffersInit => Mode == RepoEditorMode.Edit && Test == RepoTestState.Missing;
 }
@@ -276,6 +279,30 @@ public sealed partial class AppStore
     }
 
     /// <summary>
+    /// "复制": the add dialog in Create mode with every field of the saved repo filled in, under a free "&lt;id&gt;-copy" name,
+    /// so a second repo (say, another bucket path) takes a few edits. Saving works exactly like adding a repo.
+    /// </summary>
+    public void OpenRepoCopy(string repoId)
+    {
+        if (_config.Repos.FirstOrDefault(r => r.Id == repoId) is not { } r) return;
+        _repoEditorSession++;
+        var (endpoint, bucket, path) = r.Type == "S3" ? SplitS3(r.Uri) : ("", "", "");
+        RepoEditor.Value = new RepoDraft(RepoEditorMode.Create, CopyName(r.Id), r.Type, r.Uri, r.AccessKeyId, r.SecretAccessKey, r.SshKeyPath, r.Password,
+            RepoTestState.None)
+        {
+            Endpoint = endpoint, Bucket = bucket, RepoPath = path, CopyOf = r.Id,
+        };
+    }
+
+    /// <summary>"&lt;id&gt;-copy", or "-copy-2", "-copy-3"... when taken.</summary>
+    string CopyName(string id)
+    {
+        string name = id + "-copy";
+        for (int n = 2; _config.Repos.Any(r => r.Id == name); n++) name = $"{id}-copy-{n}";
+        return name;
+    }
+
+    /// <summary>
     /// Applies the change; a changed S3 part rebuilds the Uri, and editing a connection field drops the last test result,
     /// which no longer describes the form.
     /// </summary>
@@ -441,7 +468,10 @@ public sealed partial class AppStore
         }, ToastTone.Emerald);
     }
 
-    /// <summary>Removes the repo from RestDeck after confirmation; the repo's snapshots and data stay where they are.</summary>
+    /// <summary>
+    /// Removes the repo from RestDeck after confirmation; the repo's snapshots and data stay where they are. Plans that
+    /// also back up elsewhere lose it from their targets; a plan it is the only target of blocks the removal.
+    /// </summary>
     public void RemoveRepo(string repoId)
     {
         if (RemoveBlocker(repoId) is { } blocker)
@@ -449,13 +479,19 @@ public sealed partial class AppStore
             Toast(blocker, ToastTone.Amber);
             return;
         }
-        RequestConfirm(new ConfirmRequest($"移除仓库 {repoId}？",
-            "只会从 RestDeck 中移除该仓库的配置，仓库中的快照和数据不会被删除，之后可以重新连接。", "移除", () =>
+        var shared = _config.Plans.Where(p => p.Repos.Contains(repoId)).Select(p => p.Name).ToArray();
+        string message = "只会从 RestDeck 中移除该仓库的配置，仓库中的快照和数据不会被删除，之后可以重新连接。"
+            + (shared.Length > 0 ? $"同时将从计划 {string.Join("、", shared)} 中移除该仓库。" : string.Empty);
+        RequestConfirm(new ConfirmRequest($"移除仓库 {repoId}？", message, "移除", () =>
             {
                 if (RemoveBlocker(repoId) is { } now) { Toast(now, ToastTone.Amber); return; }
                 Reactive.Batch(() =>
                 {
-                    if (!TryUpdateConfig(c => c with { Repos = c.Repos.Where(r => r.Id != repoId).ToArray() })) return;
+                    if (!TryUpdateConfig(c => c with
+                    {
+                        Repos = c.Repos.Where(r => r.Id != repoId).ToArray(),
+                        Plans = c.Plans.Select(p => p.Repos.Contains(repoId) ? p with { Repos = p.Repos.Where(r => r != repoId).ToArray() } : p).ToArray(),
+                    })) return;
                     Snapshots.Value = Snapshots.Peek().Where(s => s.Repo != repoId).ToArray();
                     if (SelectedRepo.Peek() == repoId) SelectedRepo.Value = "all";
                     Toast($"仓库 {repoId} 已移除", ToastTone.Emerald);
@@ -465,8 +501,8 @@ public sealed partial class AppStore
 
     string? RemoveBlocker(string repoId)
     {
-        var plans = _config.Plans.Where(p => p.Repo == repoId).Select(p => p.Name).ToArray();
-        if (plans.Length > 0) return $"仓库 {repoId} 仍被计划 {string.Join("、", plans)} 使用，请先删除这些计划";
+        var plans = _config.Plans.Where(p => p.Repos.Count > 0 && p.Repos.All(r => r == repoId)).Select(p => p.Name).ToArray();
+        if (plans.Length > 0) return $"仓库 {repoId} 是计划 {string.Join("、", plans)} 唯一的目标仓库，请先修改或删除这些计划";
         if (HasJobFor(repoId)) return $"仓库 {repoId} 有任务正在执行或排队，请稍后再试";
         return null;
     }

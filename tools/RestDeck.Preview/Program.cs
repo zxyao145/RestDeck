@@ -9,7 +9,7 @@ using RestDeck;
 using RestDeck.Services;
 
 // Usage: RestDeck.Preview <out-dir> [scene ...]
-// scene = <view>[+dark][+globals][+draft][+missing][+plan|+explorer|+restore|+repo|+confirm|+job]   e.g. overview  plans+dark  snapshots+explorer
+// scene = <view>[+dark][+globals][+draft][+missing][+select][+plan|+explorer|+restore|+repo|+copy|+confirm|+job]   e.g. overview  plans+dark  tasks+select
 //       | icon   the 1024 px window/Dock icon (AppIcons.LogoBitmap), used by CI for the macOS app bundle
 string outDir = args.Length > 0 ? args[0] : "preview";
 string[] scenes = args.Length > 1 ? args[1..] : ["overview", "plans", "snapshots", "repos", "tasks"];
@@ -63,6 +63,8 @@ static string Render(AppStore store, string[] parts, string outPath, int w = 136
     if (parts.Contains("explorer")) { store.OpenExplorer("a8f3d91c"); store.NavigateExplorer("/var/lib/docker/volumes"); store.ToggleExplorerItem("/var/lib/docker/volumes/grafana.db", true); }
     if (parts.Contains("restore")) store.OpenRestore("a8f3d91c", "/etc/nginx, /var/backups");
     if (parts.Contains("repo")) store.OpenRepoEditor();
+    if (parts.Contains("copy")) store.OpenRepoCopy("prod-s3-r2");
+    if (parts.Contains("select")) { store.SetTaskSelecting(true); store.ToggleTaskSelected("task-101"); store.ToggleTaskSelected("task-103"); }
     if (parts.Contains("missing")) store.ResticMissing.Value = true;
     if (parts.Contains("confirm")) store.RequestConfirm(new ConfirmRequest("删除备份计划 docker-volumes？", "只删除计划配置，已产生的快照会保留。", "删除", () => { }));
     // DemoResticRunner finishes jobs at once, so show a running backup directly.

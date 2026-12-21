@@ -11,7 +11,13 @@ namespace RestDeck.Services;
 
 public sealed record RepoConfig(string Id, string Type, string Uri, string Password, string AccessKeyId = "", string SecretAccessKey = "", string SshKeyPath = "");
 
-public sealed record PlanConfig(string Id, string Name, string Repo, IReadOnlyList<string> Paths, IReadOnlyList<string> Excludes, string Cron, Retention Retention, IReadOnlyList<string> Tags);
+/// <param name="Repos">Target repo ids, in the config's repo order; a run backs up to each of them as its own job.</param>
+public sealed record PlanConfig(string Id, string Name, IReadOnlyList<string> Repos, IReadOnlyList<string> Paths, IReadOnlyList<string> Excludes, string Cron, Retention Retention, IReadOnlyList<string> Tags)
+{
+    /// <summary>The single <c>repo</c> of configs written before plans had several; read once by <see cref="FileConfigStore.LoadConfig"/>, never written.</summary>
+    [JsonPropertyName("repo"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyRepo { get; init; }
+}
 
 public sealed record AppConfig(string Host, string? ResticPath, IReadOnlyList<RepoConfig> Repos, IReadOnlyList<PlanConfig> Plans, IReadOnlyList<string> GlobalExcludes)
 {
@@ -87,7 +93,9 @@ public sealed class FileConfigStore(string dir) : IConfigStore
                 {
                     Id = p.Id ?? "",
                     Name = p.Name ?? "",
-                    Repo = p.Repo ?? "",
+                    Repos = Items(p.Repos).Where(r => r.Length > 0).Distinct().ToList() is { Count: > 0 } repos ? repos
+                        : string.IsNullOrEmpty(p.LegacyRepo) ? [] : [p.LegacyRepo],
+                    LegacyRepo = null,
                     Cron = p.Cron ?? "",
                     Paths = Items(p.Paths),
                     Excludes = Items(p.Excludes),

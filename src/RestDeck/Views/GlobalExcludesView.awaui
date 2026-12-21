@@ -24,8 +24,11 @@
                 <text class="text-xs font-semibold">规则 (每行一条)</text>
                 <text class="text-[11px] text-muted tabular-nums">@(count + " 条")</text>
             </div>
-            <Textarea Id="global-excludes" Value="@text" ValueChanged="Edit" Placeholder="@Placeholder" aria-label="全局排除规则"
-                      Class="min-h-0 flex-1 resize-none rounded-none border-0 bg-transparent px-3.5 py-2.5 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0" />
+            @* An AwAUI textarea is not a scroll container: it grows to its text (field-sizing-content) inside this one. *@
+            <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+                <Textarea Id="global-excludes" Ref="_area" Value="@text" ValueChanged="Edit" Placeholder="@Placeholder" aria-label="全局排除规则"
+                          Class="grow shrink-0 field-sizing-content resize-none rounded-none border-0 bg-transparent px-3.5 py-2.5 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0" />
+            </div>
         </Card>
 
         <div class="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto">
@@ -81,5 +84,13 @@
     static string MergeSummary(IReadOnlyList<string> planLines, int global, IReadOnlyList<string> merged) =>
         $"计划 {ResticCli.ExcludeRules(planLines).Count} + 全局 {global} → {merged.Count} 条";
 
-    void Edit(string v) => Store.EditGlobalExcludes(v ?? string.Empty);
+    readonly Ref<Element> _area = new();
+
+    /// <summary>The scroll container does not follow the caret by itself: typing at the end scrolls it to the bottom (after the next layout).</summary>
+    void Edit(string v)
+    {
+        Store.EditGlobalExcludes(v ?? string.Empty);
+        if (_area.Current is InputElement area && area.SelectionFocus >= area.Value.Length && area.Parent is { } scroller)
+            _ = scroller.ScrollController.ScrollIntoView(area, ScrollAlignment.End);
+    }
 }

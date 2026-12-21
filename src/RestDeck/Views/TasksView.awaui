@@ -1,23 +1,40 @@
-@* VIEW 5: Tasks & CLI — history list on the left, command output viewer on the right. *@
+@* VIEW 5: Tasks & CLI — history list (plan/repo filters, multi-select delete, clear) on the left, command output viewer on the right. *@
 @using UIButton = AwAUI.UI.Button
 @{
-    var tasks = Store.FilteredTasks();
+    var tasks = Store.TaskHistory();
     string? selectedId = Store.SelectedTaskId.Value;
     var selected = tasks.FirstOrDefault(t => t.Id == selectedId) ?? tasks.FirstOrDefault();
+    bool selecting = Store.TaskSelecting.Value;
+    var checkedIds = Store.SelectedTaskIds.Value;
 }
 <div class="mx-auto flex h-full min-h-[360px] max-w-[1400px] flex-row gap-3">
     <Card Class="max-h-full w-80 shrink-0 overflow-hidden">
         <div class="@Ui.PanelHeader">
-            <text class="text-xs font-semibold">执行历史 (@tasks.Count)</text>
-            <text class="text-[10px] text-muted">点击查看终端输出</text>
+            <text class="text-xs font-semibold tabular-nums">执行历史 (@tasks.Count / @Store.Tasks.Value.Count)</text>
+            <div class="flex items-center gap-1.5">
+                @if (!selecting)
+                {
+                    <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.SetTaskSelecting(true))">选择</Button>
+                }
+                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="text-danger" OnClick="@(_ => Store.ClearTaskHistory())">清空</Button>
+            </div>
+        </div>
+        <div class="grid shrink-0 grid-cols-2 gap-2 border-b border-border px-3 py-2">
+            <Select Options="@PlanOptions()" Value="@PlanFilterValue()" ValueChanged="SetPlanFilter" Size="ControlSize.Small" Class="w-full" aria-label="按计划筛选" />
+            <Select Options="@RepoOptions()" Value="@Store.SelectedRepo.Value" ValueChanged="SetRepoFilter" Size="ControlSize.Small" Class="w-full" aria-label="按仓库筛选" />
         </div>
         <div class="flex min-h-0 flex-1 flex-col divide-y divide-border-subtle overflow-y-auto">
             @foreach (var t in tasks)
             {
                 bool isSel = selected?.Id == t.Id;
-                <UIButton @key="t.Id" Class="@(isSel ? ItemSelected : ItemIdle)" OnClick="@(_ => Store.SelectedTaskId.Value = t.Id)">
+                bool running = t.Status == JobStatus.Running;
+                <UIButton @key="t.Id" Class="@(isSel && !selecting ? ItemSelected : ItemIdle)" OnClick="@(_ => ClickRow(t.Id))">
                     <div class="mb-1 flex w-full items-center justify-between">
                         <div class="flex items-center gap-1.5">
+                            @if (selecting && !running)
+                            {
+                                <Checkbox Checked="@checkedIds.Contains(t.Id)" Class="pointer-events-none" aria-label="选择此记录" />
+                            }
                             <div class="@DotClass(t.Status)"></div>
                             <text class="font-mono text-[11px] font-semibold">@t.Type</text>
                         </div>
@@ -37,6 +54,17 @@
                 </UIButton>
             }
         </div>
+        @if (selecting)
+        {
+            int n = Store.VisibleSelectedTaskIds().Count;
+            <div class="flex shrink-0 items-center justify-between gap-1.5 border-t border-border bg-surface-muted px-3 py-2">
+                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.SelectAllTasks())">全选</Button>
+                <div class="flex items-center gap-1.5">
+                    <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="text-danger" Disabled="@(n == 0)" OnClick="@(_ => Store.DeleteSelectedTasks())">@($"删除所选 ({n})")</Button>
+                    <Button Size="ControlSize.Small" OnClick="@(_ => Store.SetTaskSelecting(false))">完成</Button>
+                </div>
+            </div>
+        }
     </Card>
 
     @if (selected is not null)
@@ -47,7 +75,11 @@
                     <Icon Document="@AppIcons.Terminal" Class="size-3.5 shrink-0 text-success" />
                     <text class="truncate font-mono text-xs font-semibold">@selected.Plan (@selected.Type)</text>
                 </div>
-                <CopyButton Text="@selected.Command" Label="Copy Command" CopiedLabel="已复制" OnCopy="Store.CopyText" />
+                <div class="flex shrink-0 items-center gap-1.5">
+                    <CopyButton Text="@selected.Command" Label="Copy Command" CopiedLabel="已复制" OnCopy="Store.CopyText" />
+                    <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="text-danger" Disabled="@(selected.Status == JobStatus.Running)"
+                            OnClick="@(_ => Store.DeleteTask(selected.Id))">删除</Button>
+                </div>
             </div>
 
             <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3.5">
@@ -88,4 +120,24 @@
     };
 
     static string TimeOfDay(string time) => time.Split(' ') is [_, var hms, ..] ? hms : time;
+
+    IReadOnlyList<SelectOption> PlanOptions() =>
+        [new("all", "全部计划"), .. Store.Plans.Value.Select(p => new SelectOption(p.Id, p.Name))];
+
+    /// <summary>The same repo scope as the sidebar's selector: changing either changes both.</summary>
+    IReadOnlyList<SelectOption> RepoOptions() =>
+        [new("all", "全部仓库"), .. Store.Repos.Value.Select(r => new SelectOption(r.Id, r.Name))];
+
+    /// <summary>A filter naming a plan that is gone shows (and filters as) "全部计划".</summary>
+    string PlanFilterValue() => Store.Plans.Value.Any(p => p.Id == Store.TaskPlanFilter.Value) ? Store.TaskPlanFilter.Value : "all";
+
+    void SetPlanFilter(string v) => Store.TaskPlanFilter.Value = v ?? "all";
+    void SetRepoFilter(string v) => Store.SelectedRepo.Value = v ?? "all";
+
+    /// <summary>In multi-select a row click checks or unchecks it; otherwise it shows the record's log.</summary>
+    void ClickRow(string id)
+    {
+        if (Store.TaskSelecting.Peek()) Store.ToggleTaskSelected(id);
+        else Store.SelectedTaskId.Value = id;
+    }
 }

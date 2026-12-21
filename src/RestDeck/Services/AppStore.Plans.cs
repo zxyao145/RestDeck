@@ -12,7 +12,7 @@ namespace RestDeck.Services;
 /// saved plan runs with. <see cref="Error"/> is the last validation failure; the next edit clears it.
 /// </summary>
 public sealed record PlanDraft(
-    string Id, bool IsNew, string Name, string Repo, string Paths, string Excludes, string Tags, string Cron,
+    string Id, bool IsNew, string Name, IReadOnlyList<string> Repos, string Paths, string Excludes, string Tags, string Cron,
     int KeepLast, int KeepDaily, int KeepWeekly, int KeepMonthly, string? Error = null);
 
 /// <summary>A plan's restic calls exactly as a run executes them; the dialog preview renders these same calls.</summary>
@@ -27,7 +27,10 @@ public sealed partial class AppStore
 
     // ---------------------------------------------------------------- plan cards
 
-    /// <summary>Plan cards from the config; status and last run come from each plan's latest finished task.</summary>
+    /// <summary>
+    /// Plan cards from the config: one row per target repo, from the plan's latest finished backup there (dry runs
+    /// excluded); the card status is the worst row.
+    /// </summary>
     void RebuildPlans()
     {
         var tasks = Tasks.Peek();
@@ -35,20 +38,55 @@ public sealed partial class AppStore
         Plans.Value = _config.Plans
             .Select(p =>
             {
-                var last = tasks.FirstOrDefault(t => t.PlanId == p.Id && t.Status != JobStatus.Running);
+                var rows = RepoOrder(p).Select(repo =>
+                {
+                    var last = tasks.FirstOrDefault(t => t.PlanId == p.Id && t.Repo == repo && t.Type == PlanRunType && t.Status != JobStatus.Running);
+                    return last is null
+                        ? new PlanRepoStatus(repo, "never", "从未执行", null, "")
+                        : new PlanRepoStatus(repo, PlanStatus(last), RelativeTime(last.Time), last.Id, last.DataAdded);
+                }).ToArray();
                 bool valid = CronSchedule.IsValid(p.Cron);
-                return new BackupPlan(p.Id, p.Name, p.Repo, p.Paths, p.Excludes, p.Cron, ResticCli.DescribeCron(p.Cron),
-                    p.Retention, p.Tags, valid ? PlanStatus(last) : "invalid", last is null ? "从未执行" : RelativeTime(last.Time), NextRunText(p));
+                return new BackupPlan(p.Id, p.Name, rows, p.Paths, p.Excludes, p.Cron, ResticCli.DescribeCron(p.Cron),
+                    p.Retention, p.Tags, valid ? WorstStatus(rows) : "invalid", NextRunText(p));
             })
             .ToArray();
     }
+
+    /// <summary>The card's repo rows in the sidebar's repo scope: on one repo, only that repo's row.</summary>
+    public IReadOnlyList<PlanRepoStatus> PlanRows(BackupPlan plan)
+    {
+        string scope = SelectedRepo.Value;
+        return scope == "all" ? plan.Repos : plan.Repos.Where(r => r.RepoId == scope).ToArray();
+    }
+
+    /// <summary>The card's status dot in the sidebar's repo scope: the worst of <see cref="PlanRows"/>; "invalid" for a bad cron.</summary>
+    public string PlanStatusInScope(BackupPlan plan) => plan.Status == "invalid" ? "invalid" : WorstStatus(PlanRows(plan));
+
+    static string WorstStatus(IEnumerable<PlanRepoStatus> rows) =>
+        rows.Select(r => r.Status).MaxBy(StatusRank) ?? "never";
+
+    static int StatusRank(string status) => status switch
+    {
+        "failed" => 3,
+        "warning" or "stopped" => 2,
+        "ok" => 1,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// The plan's repos in the config's repo order, which is also the order a run backs them up in; ids that are not in
+    /// the config (a hand-edited plan) come last, and their jobs fail with <see cref="RepoMissing"/>.
+    /// </summary>
+    IReadOnlyList<string> RepoOrder(PlanConfig plan) =>
+        [.. _config.Repos.Select(r => r.Id).Where(plan.Repos.Contains), .. plan.Repos.Where(id => _config.Repos.All(r => r.Id != id))];
 
     static string PlanStatus(TaskRecord? last) => last?.Status switch
     {
         null => "never",
         JobStatus.Success => "ok",
         JobStatus.Failed => "failed",
-        _ => "warning", // exit 3, a failed forget, or stopped by the user
+        JobStatus.Cancelled => "stopped",
+        _ => "warning", // exit 3 or a failed forget
     };
 
     string RelativeTime(string localTime)
@@ -65,7 +103,7 @@ public sealed partial class AppStore
         if (planId is not null)
         {
             if (_config.Plans.FirstOrDefault(x => x.Id == planId) is not { } p) return;
-            PlanEditor.Value = new PlanDraft(p.Id, false, p.Name, p.Repo, string.Join('\n', p.Paths), string.Join('\n', p.Excludes),
+            PlanEditor.Value = new PlanDraft(p.Id, false, p.Name, RepoOrder(p), string.Join('\n', p.Paths), string.Join('\n', p.Excludes),
                 string.Join(", ", p.Tags), p.Cron, p.Retention.Last, p.Retention.Daily, p.Retention.Weekly, p.Retention.Monthly);
             return;
         }
@@ -74,7 +112,7 @@ public sealed partial class AppStore
             Toast("请先添加仓库", ToastTone.Amber);
             return;
         }
-        PlanEditor.Value = new PlanDraft(NewPlanId(), true, "", _config.Repos[0].Id, "", "", "", "0 2 * * *", 5, 7, 4, 12);
+        PlanEditor.Value = new PlanDraft(NewPlanId(), true, "", [_config.Repos[0].Id], "", "", "", "0 2 * * *", 5, 7, 4, 12);
     }
 
     /// <summary>
@@ -105,15 +143,20 @@ public sealed partial class AppStore
             globalLines.Select(r => ResticCli.ExpandExcludeHome(r, ResticCli.Home)),
             planLines.Select(r => ResticCli.ExpandExcludeHome(r, ResticCli.Home)));
 
-    /// <summary>What a run of the draft would execute, from the same calls <see cref="RunPlan"/> builds.</summary>
+    /// <summary>What a run of the draft would execute on each repo, from the same calls <see cref="RunPlan"/> builds; one section per repo.</summary>
     public string PlanPreview(PlanDraft d)
     {
-        if (_config.Repos.FirstOrDefault(r => r.Id == d.Repo) is not { } repo) return "# 请选择目标仓库";
-        var calls = BuildPlanCalls(ToConfig(d), repo);
-        return ResticCli.PlanPreview(calls.Backup, calls.Forget, calls.ExcludeRules, calls.ExcludeFile);
+        var plan = ToConfig(d);
+        if (plan.Repos.Count == 0) return "# 请选择目标仓库";
+        return string.Join("\n\n", plan.Repos.Select(id =>
+        {
+            var calls = BuildPlanCalls(plan, _config.Repos.First(r => r.Id == id));
+            return $"# → {id}\n" + ResticCli.PlanPreview(calls.Backup, calls.Forget, calls.ExcludeRules, calls.ExcludeFile);
+        }));
     }
 
-    static PlanConfig ToConfig(PlanDraft d) => new(d.Id, d.Name.Trim(), d.Repo, ResticCli.SplitLines(d.Paths), ResticCli.SplitLines(d.Excludes),
+    /// <summary>The draft as a plan; its repos are the selected ones that exist, in the config's repo order.</summary>
+    PlanConfig ToConfig(PlanDraft d) => new(d.Id, d.Name.Trim(), _config.Repos.Select(r => r.Id).Where(d.Repos.Contains).ToArray(), ResticCli.SplitLines(d.Paths), ResticCli.SplitLines(d.Excludes),
         d.Cron.Trim(), new Retention(d.KeepLast, d.KeepDaily, d.KeepWeekly, d.KeepMonthly), ResticCli.SplitCommas(d.Tags));
 
     /// <summary>Saves a valid draft and closes the dialog; otherwise the dialog stays open with the reason in <see cref="PlanDraft.Error"/>.</summary>
@@ -145,7 +188,7 @@ public sealed partial class AppStore
     {
         if (plan.Name.Length == 0) return "请填写计划名称";
         if (_config.Plans.Any(p => p.Id != plan.Id && string.Equals(p.Name, plan.Name, StringComparison.OrdinalIgnoreCase))) return "计划名称已存在";
-        if (_config.Repos.All(r => r.Id != plan.Repo)) return "请选择目标仓库";
+        if (plan.Repos.Count == 0) return "请选择目标仓库";
         return PathError(plan.Paths) ?? TagError(plan.Tags);
     }
 
@@ -176,7 +219,8 @@ public sealed partial class AppStore
             "只删除计划配置，已产生的快照会保留；排队中尚未开始的执行会一并取消。", "删除", () =>
             {
                 if (!TryUpdateConfig(c => c with { Plans = c.Plans.Where(p => p.Id != planId).ToArray() })) return;
-                RemoveQueued(spec => spec.PlanId == planId);
+                RemoveQueued(spec => spec.PlanId == planId || spec.HistoryPlanId == planId); // runs and dry runs
+                if (TaskPlanFilter.Peek() == planId) TaskPlanFilter.Value = "all";
                 Toast($"备份计划 {plan.Name} 已删除", ToastTone.Emerald);
             }));
     }
@@ -216,27 +260,48 @@ public sealed partial class AppStore
     static string UnsafeScopeMessage(PlanConfig plan) => $"计划 {plan.Name} 的 ID 无效或重复，已跳过保留策略清理";
 
     /// <summary>
-    /// Runs the plan as one job: backup, then the plan's forget --prune only if the backup fully succeeded.
-    /// A scheduled run queues behind a running job, and is skipped (no toast) while a run of the same plan runs or waits,
-    /// so slots that pass during a long backup never pile up. A manual run is refused while busy.
-    /// False when neither started nor queued.
+    /// Runs the plan on each of its repos (<see cref="RepoOrder"/>; only <paramref name="onlyRepo"/> when given) as one job
+    /// per repo: backup, then the plan's forget --prune on that repo only if its backup fully succeeded. Each job succeeds or
+    /// fails on its own. A manual run is refused while busy; otherwise its first repo starts and the rest queue behind it.
+    /// A scheduled run queues every repo, skipping (no toast) a repo whose run of this plan already runs or waits, so slots
+    /// that pass during a long backup never pile up. False when no job was started or queued.
     /// </summary>
-    public bool RunPlan(string planId, bool scheduled = false)
+    public bool RunPlan(string planId, bool scheduled = false, string? onlyRepo = null)
     {
         if (_config.Plans.FirstOrDefault(p => p.Id == planId) is not { } plan) return false;
-        if (scheduled && HasJobForPlan(plan.Id)) return false;
-        return EnqueueJob(new JobSpec(PlanRunType, plan.Name, plan.Repo, plan.Id, run => PlanJob(run, planId, plan.Repo)), scheduled);
+        return EnqueuePlanJobs(plan, scheduled, onlyRepo, repo => new JobSpec(PlanRunType, plan.Name, repo, plan.Id, run => PlanJob(run, planId, repo)));
     }
 
     /// <summary>
-    /// "预演执行": the plan's backup with --dry-run as a manual job, refused while busy. It writes nothing to the repo and skips
-    /// the retention policy. The task carries no plan id, so it is never a run of the plan: the plan card's status and last
-    /// run, the overview chart and the scheduler's duplicate check all ignore it.
+    /// "预演执行": the plan's backup with --dry-run on each of its repos, as manual jobs like <see cref="RunPlan"/>. It writes
+    /// nothing to the repos and skips the retention policy. Its tasks carry the plan id for the plan's history
+    /// (<see cref="JobSpec.HistoryPlanId"/>) but are never runs of the plan: the plan card, the overview chart and the
+    /// scheduler's duplicate check all ignore them.
     /// </summary>
     public bool DryRunPlan(string planId)
     {
         if (_config.Plans.FirstOrDefault(p => p.Id == planId) is not { } plan) return false;
-        return EnqueueJob(new JobSpec(PlanDryRunType, plan.Name, plan.Repo, null, run => PlanJob(run, planId, plan.Repo, dryRun: true)), scheduled: false);
+        return EnqueuePlanJobs(plan, scheduled: false, onlyRepo: null,
+            repo => new JobSpec(PlanDryRunType, plan.Name, repo, null, run => PlanJob(run, planId, repo, dryRun: true), HistoryPlanId: plan.Id));
+    }
+
+    bool EnqueuePlanJobs(PlanConfig plan, bool scheduled, string? onlyRepo, Func<string, JobSpec> job)
+    {
+        if (plan.Repos.Count == 0) // only a hand-edited config can hold one; the editor requires a repo
+        {
+            if (!scheduled) Toast($"计划 {plan.Name} 没有目标仓库，请编辑计划后再执行", ToastTone.Amber);
+            return false;
+        }
+        var repos = RepoOrder(plan).Where(r => onlyRepo is null || r == onlyRepo);
+        if (scheduled) repos = repos.Where(r => !HasJobForPlan(plan.Id, r));
+        bool any = false;
+        foreach (string repo in repos.ToArray())
+        {
+            // A manual run starts its first repo now (or is refused while busy); its other repos queue behind it.
+            if (EnqueueJob(job(repo), scheduled || any)) any = true;
+            else if (!any) return false;
+        }
+        return any;
     }
 
     async Task<JobStatus> PlanJob(JobRun run, string planId, string repoId, bool dryRun = false)
@@ -248,10 +313,10 @@ public sealed partial class AppStore
             run.Log("计划已删除，任务取消");
             return JobStatus.Cancelled;
         }
-        if (plan.Repo != repoId) // the job is bound to the repo it was queued for
+        if (!plan.Repos.Contains(repoId)) // the repo was taken out of the plan while the job waited
         {
-            run.Log("计划的目标仓库已更改，请重新执行");
-            return JobStatus.Failed;
+            run.Log($"计划已不再备份到仓库 {repoId}，任务取消");
+            return JobStatus.Cancelled;
         }
         if (PathError(plan.Paths) is { } invalid) // a hand-edited config can hold paths the editor rejects
         {
@@ -268,7 +333,7 @@ public sealed partial class AppStore
             run.Log($"计划 {plan.Name} 的 ID 无效或重复，请修改 config.json 后再执行");
             return JobStatus.Failed;
         }
-        var repo = _config.Repos.FirstOrDefault(r => r.Id == plan.Repo) ?? throw new InvalidOperationException(RepoMissing(plan.Repo));
+        var repo = _config.Repos.FirstOrDefault(r => r.Id == repoId) ?? throw new InvalidOperationException(RepoMissing(repoId));
         var calls = BuildPlanCalls(plan, repo);
         bool scopeSafe = IsForgetScopeSafe(plan);
         if (calls.ExcludeFile is not null) _configStore.WriteExcludeFile(plan.Name, calls.ExcludeRules); // regenerated before every run
@@ -307,18 +372,22 @@ public sealed partial class AppStore
         }
     }
 
-    /// <summary>"立即备份": every plan in the sidebar's repo scope ("all" = every plan), the first now and the rest queued behind it.</summary>
+    /// <summary>
+    /// "立即备份": every plan in the sidebar's repo scope, the first job now and the rest queued behind it. On "all", each
+    /// plan runs on all its repos; on one repo, the plans that back up to it run on that repo only.
+    /// </summary>
     public void TriggerQuickBackup()
     {
         string scope = SelectedRepo.Peek();
-        var plans = _config.Plans.Where(p => scope == "all" || p.Repo == scope).ToArray();
+        string? only = scope == "all" ? null : scope;
+        var plans = _config.Plans.Where(p => p.Repos.Count > 0 && (only is null || p.Repos.Contains(only))).ToArray();
         if (plans.Length == 0)
         {
             Toast("当前范围内没有备份计划，请先创建", ToastTone.Amber);
             return;
         }
-        if (!RunPlan(plans[0].Id)) return; // busy or restic missing; EnqueueJob said why
-        foreach (var p in plans.Skip(1)) RunPlan(p.Id, scheduled: true);
+        if (!RunPlan(plans[0].Id, onlyRepo: only)) return; // busy or restic missing; EnqueueJob said why
+        foreach (var p in plans.Skip(1)) RunPlan(p.Id, scheduled: true, onlyRepo: only);
     }
 
     /// <summary>Policy prune needs one selected repo: on "all" it would prune every repo, including slow and billed remote ones.</summary>
@@ -341,7 +410,7 @@ public sealed partial class AppStore
             // The config is read before the first await, on the UI thread, as the job starts.
             var repo = _config.Repos.FirstOrDefault(r => r.Id == repoId) ?? throw new InvalidOperationException(RepoMissing(repoId));
             var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
-            var plans = _config.Plans.Where(p => p.Repo == repoId).Select(p => (Plan: p, ScopeSafe: IsForgetScopeSafe(p))).ToArray();
+            var plans = _config.Plans.Where(p => p.Repos.Contains(repoId)).Select(p => (Plan: p, ScopeSafe: IsForgetScopeSafe(p))).ToArray();
             bool skipped = false;
             foreach (var (plan, scopeSafe) in plans)
             {

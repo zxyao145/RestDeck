@@ -223,12 +223,11 @@ public sealed partial class AppStore
         }
     }
 
-    public void SwitchView(string viewId) => CurrentView.Value = viewId;
-
-    public void OpenTaskLogs(string taskId) => Reactive.Batch(() =>
+    /// <summary>Shows the view; leaving the task list ends its multi-select.</summary>
+    public void SwitchView(string viewId) => Reactive.Batch(() =>
     {
-        SelectedTaskId.Value = taskId;
-        CurrentView.Value = ViewIds.Tasks;
+        if (viewId != ViewIds.Tasks && TaskSelecting.Peek()) SetTaskSelecting(false);
+        CurrentView.Value = viewId;
     });
 
     bool MatchRepo(string repo, string id)
@@ -247,7 +246,7 @@ public sealed partial class AppStore
         Repos.Value.Where(r => MatchRepo(r.Id, r.Id) && MatchQuery(r.SearchText)).ToArray();
 
     public IReadOnlyList<BackupPlan> FilteredPlans() =>
-        Plans.Value.Where(p => MatchRepo(p.Repo, p.Id) && MatchQuery(p.SearchText)).ToArray();
+        Plans.Value.Where(p => (SelectedRepo.Value == "all" || p.Repos.Any(r => r.RepoId == SelectedRepo.Value)) && MatchQuery(p.SearchText)).ToArray();
 
     public IReadOnlyList<Snapshot> FilteredSnapshots() =>
         Snapshots.Value.Where(s => MatchRepo(s.Repo, s.Id) && MatchQuery(s.SearchText)).ToArray();

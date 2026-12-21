@@ -1,6 +1,6 @@
 @* Restore dialog: include paths (the explorer selection read-only, or typed patterns), target, overwrite policy, dry-run, CLI preview. *@
 <Dialog Open="@(Store.Restore.Value is not null)" OnOpenChange="OnOpenChange">
-    <DialogContent Class="max-w-[min(512px,calc(100%-2rem))]">
+    <DialogContent Class="@(Ui.DialogCentered + " max-w-[min(512px,calc(100%-2rem))]")">
         @if (Store.Restore.Value is { } d)
         {
             <DialogHeader>
