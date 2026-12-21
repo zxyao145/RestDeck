@@ -161,6 +161,7 @@ static class QuitProbe
     sealed class ExitLoggingRunner(IResticRunner inner, string log) : IResticRunner
     {
         public bool IsAvailable => inner.IsAvailable;
+        public Task<string?> GetVersionAsync() => inner.GetVersionAsync();
 
         public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
             CancellationToken cancel = default)

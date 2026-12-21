@@ -3,18 +3,20 @@
     <DialogContent Class="@(Ui.DialogCentered + " max-w-[min(512px,calc(100%-2rem))]")">
         @if (Store.RepoEditor.Value is { } d)
         {
+            bool editing = d.Mode == RepoEditorMode.Edit;
             <DialogHeader>
                 <DialogTitle Class="text-base">@Title(d)</DialogTitle>
             </DialogHeader>
 
             <div class="flex flex-col gap-3">
-                @if (d.Mode != RepoEditorMode.Edit)
+                @if (!editing)
                 {
                     <SegmentedControl Options="@ModeOptions" Value="@d.Mode.ToString()" ValueChanged="SetMode" Size="ControlSize.Small" FullWidth="true" Disabled="@d.Busy" />
                 }
                 <div class="grid grid-cols-2 gap-3">
                     <Field Label="仓库名称" For="repo-name" Size="ControlSize.Small">
-                        <Input Id="repo-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: b2-offsite-backup" Size="ControlSize.Small" ReadOnly="@(d.Mode == RepoEditorMode.Edit)" Disabled="@d.Busy" />
+                        <Input Id="repo-name" Value="@d.Name" ValueChanged="SetName" Placeholder="例如: b2-offsite-backup" Size="ControlSize.Small"
+                               ReadOnly="@editing" Class="@(editing ? ReadOnlyStyle : null)" Disabled="@d.Busy" />
                     </Field>
                     <Field Label="后端类型 (Backend)" Size="ControlSize.Small">
                         <Select Options="@BackendOptions" Value="@d.Type" ValueChanged="SetType" Size="ControlSize.Small" Class="w-full" Disabled="@d.Busy" />
@@ -24,7 +26,8 @@
                 @if (d.Type == "S3")
                 {
                     <Field Label="Endpoint" For="repo-endpoint" Description="@AppStore.S3EndpointHint" Size="ControlSize.Small">
-                        <Input Id="repo-endpoint" Value="@d.Endpoint" ValueChanged="SetEndpoint" Placeholder="@AppStore.S3EndpointPlaceholder" Size="ControlSize.Small" Class="font-mono" ReadOnly="@(d.Mode == RepoEditorMode.Edit)" Disabled="@d.Busy" />
+                        <Input Id="repo-endpoint" Value="@d.Endpoint" ValueChanged="SetEndpoint" Placeholder="@AppStore.S3EndpointPlaceholder" Size="ControlSize.Small"
+                               ReadOnly="@editing" Class="@(editing ? "font-mono " + ReadOnlyStyle : "font-mono")" Disabled="@d.Busy" />
                     </Field>
                     <div class="grid grid-cols-2 gap-3">
                         <Field Label="Bucket" For="repo-bucket" Size="ControlSize.Small">
@@ -86,6 +89,8 @@
 
 @code {
     public AppStore Store { get; set; } = null!;
+
+    const string ReadOnlyStyle = "hover:not-focus-within:border-border-strong";
 
     static readonly SelectOption[] BackendOptions =
     [

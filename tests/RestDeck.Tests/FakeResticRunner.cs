@@ -11,6 +11,7 @@ public sealed class FakeResticRunner : IResticRunner
     readonly SemaphoreSlim _gate = new(0);
 
     public bool IsAvailable { get; set; } = true;
+    public Task<string?> GetVersionAsync() => Task.FromResult<string?>(null);
     public List<(ResticCall Call, RepoConfig Repo)> Calls { get; } = [];
 
     /// <summary>Held calls that ended because their token was cancelled (a stop or a timeout).</summary>

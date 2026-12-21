@@ -159,6 +159,32 @@ public sealed class InputFixTests : IDisposable
         Assert.True(tags.SelectionStart > 0 && tags.SelectionEnd > tags.SelectionStart, $"{tags.SelectionStart}-{tags.SelectionEnd}");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Only_editable_repo_inputs_highlight_on_hover(bool dark)
+    {
+        AwA.Arc.ArcTheme.Apply(t => t.Dark(dark));
+        _store.SwitchView(ViewIds.Repos);
+        _store.OpenRepoEditor("prod-s3-r2");
+        Frames(40);
+
+        Input("repo-path").Focus(); // Move initial focus off the read-only name.
+        Frames(15);
+
+        foreach (string id in new[] { "repo-name", "repo-endpoint", "repo-bucket" })
+        {
+            var input = Input(id);
+            var frame = input.Parent!;
+            var idle = frame.ComputedStyle!.BorderTopColor;
+            Send(RawPointerEventType.Move, Center(input), PointerButtons.None, PointerButtons.None);
+            Frames(15);
+            var hovered = frame.ComputedStyle!.BorderTopColor;
+            if (input.ReadOnly) Assert.Equal(idle, hovered);
+            else Assert.NotEqual(idle, hovered);
+        }
+    }
+
     [Fact]
     public void Edited_repo_name_and_endpoint_are_read_only_not_disabled()
     {
@@ -211,6 +237,22 @@ public sealed class InputFixTests : IDisposable
     }
 
     Element Slot(string slot) => Descendants(_root).Single(e => e.GetAttribute("data-slot") == slot);
+
+    [Fact]
+    public void Last_snapshot_row_focus_ring_follows_the_table_corners()
+    {
+        _store.SwitchView(ViewIds.Snapshots);
+        Frames(4);
+        var table = Slot("arc-table");
+        table.Focus();
+        _window.TypeKey(PhysicalKey.End);
+        Frames(4);
+
+        var last = Descendants(table).Last(e => e.GetAttribute("data-slot") == "arc-table-row");
+        Assert.Equal("true", last.GetAttribute("data-focused"));
+        Assert.Equal(table.ComputedStyle!.BorderBottomLeftRadius, last.ComputedStyle!.BorderBottomLeftRadius);
+        Assert.Equal(table.ComputedStyle.BorderBottomRightRadius, last.ComputedStyle.BorderBottomRightRadius);
+    }
 
     [Fact]
     public void Every_clickable_element_shows_the_hand_cursor()

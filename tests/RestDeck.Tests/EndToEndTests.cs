@@ -59,6 +59,16 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [RequiresResticFact]
+    public async Task Start_reads_the_installed_restic_version_without_a_repo()
+    {
+        var s = await _ui.Run(() => StartStore(Path.Combine(_tmp, "cfg")));
+        string? version = await Eventually(() => _ui.Run(() => s.ResticVersion.Value), v => v is not null);
+
+        Assert.Matches(@"^\d+\.\d+\.\d+", version);
+        await _ui.Run(() => Assert.Empty(s.Tasks.Value));
+    }
+
+    [RequiresResticFact]
     public async Task Real_backup_browse_restore_through_AppStore()
     {
         string configDir = Path.Combine(_tmp, "cfg"), repoDir = Path.Combine(_tmp, "repo"), outDir = Path.Combine(_tmp, "out");
@@ -339,6 +349,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         readonly List<Task> _calls = [];
 
         public bool IsAvailable => inner.IsAvailable;
+        public Task<string?> GetVersionAsync() => inner.GetVersionAsync();
 
         public Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
             CancellationToken cancel = default)

@@ -102,6 +102,12 @@ public static class ResticJson
         return new RepoStats(Lng(r, "total_size"), Lng(r, "total_uncompressed_size"), Dbl(r, "compression_space_saving"), (int)Lng(r, "snapshots_count"));
     }
 
+    public static string? ParseVersion(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return Str(doc.RootElement, "version");
+    }
+
     public static int ParseConfigVersion(string json)
     {
         using var doc = JsonDocument.Parse(json);

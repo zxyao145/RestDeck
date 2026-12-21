@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using AwA.Arc;
 using AwAUI.UI;
 using RestDeck.Models;
@@ -90,6 +91,7 @@ public sealed partial class AppStore
 
     /// <summary>True when no restic binary was found at start; the shell shows <see cref="ResticMissingMessage"/>.</summary>
     public State<bool> ResticMissing { get; } = new(false);
+    public State<string?> ResticVersion { get; } = new((string?)null);
     public State<ConfirmRequest?> Confirm { get; } = new((ConfirmRequest?)null);
 
     public State<ActiveJob?> ActiveJob { get; } = new((ActiveJob?)null);
@@ -131,8 +133,17 @@ public sealed partial class AppStore
             RebuildRepos();
             RebuildPlans();
         });
+        if (!ResticMissing.Peek()) _ = LoadResticVersionAsync();
         _ = RefreshAllAsync();
         ArmScheduler();
+    }
+
+    async Task LoadResticVersionAsync()
+    {
+        string? version;
+        try { version = await _runner.GetVersionAsync().ConfigureAwait(false); }
+        catch (Exception) { return; } // The version is optional; keep the existing ready indicator.
+        if (!string.IsNullOrWhiteSpace(version)) Ui(() => ResticVersion.Value = version);
     }
 
     /// <summary>Runs <paramref name="a"/> on the UI thread (inline when <see cref="UiPost"/> is not wired).</summary>

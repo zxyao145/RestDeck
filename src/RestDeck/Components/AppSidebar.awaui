@@ -36,9 +36,9 @@
     </div>
 
     <div class="flex items-center justify-between border-t border-border p-2.5">
-        <div class="flex items-center gap-2">
-            <div class="@(Store.ResticMissing.Value ? "size-2 rounded-full bg-warning" : "size-2 rounded-full bg-success")"></div>
-            <text class="text-[11px] font-medium text-secondary">@(Store.ResticMissing.Value ? "未找到 restic" : "restic 已就绪")</text>
+        <div class="flex min-w-0 items-center gap-2">
+            <div class="@(Store.ResticMissing.Value ? "size-2 shrink-0 rounded-full bg-warning" : "size-2 shrink-0 rounded-full bg-success")"></div>
+            <text class="min-w-0 truncate text-[11px] font-medium text-secondary">@ResticStatus()</text>
         </div>
         <ThemeSwitcher IsIconOnly="true" Size="ControlSize.Small" title="切换深浅色主题" OnToggle="SetDark" />
     </div>
@@ -56,6 +56,9 @@
         new("all", $"全部仓库 ({Store.Repos.Value.Count})"),
         .. Store.Repos.Value.Select(r => new SelectOption(r.Id, $"{r.Name} ({r.Type})")),
     ];
+
+    string ResticStatus() => Store.ResticMissing.Value ? "未找到 restic"
+        : Store.ResticVersion.Value is { } version ? $"restic {version} 已就绪" : "restic 已就绪";
 
     void SelectRepo(string value) => Store.SelectedRepo.Value = value;
 

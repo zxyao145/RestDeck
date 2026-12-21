@@ -20,6 +20,7 @@ public sealed class DemoResticRunner : IResticRunner
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     public bool IsAvailable => true;
+    public Task<string?> GetVersionAsync() => Task.FromResult<string?>("0.20.0");
 
     public Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
         CancellationToken cancel = default)

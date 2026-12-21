@@ -117,6 +117,22 @@ public sealed class UiInteractionTests : IDisposable
     }
 
     [Fact]
+    public void Sidebar_shows_the_restic_version_only_when_available()
+    {
+        Assert.Contains("restic 0.20.0 已就绪", _rootElement.TextContent);
+
+        _store.ResticMissing.Value = true;
+        Frames(2);
+        Assert.Contains("未找到 restic", _rootElement.TextContent);
+        Assert.DoesNotContain("restic 0.20.0", _rootElement.TextContent);
+
+        _store.ResticVersion.Value = null;
+        _store.ResticMissing.Value = false;
+        Frames(2);
+        Assert.Contains("restic 已就绪", _rootElement.TextContent);
+    }
+
+    [Fact]
     public void Sidebar_nav_switches_view()
     {
         Click(60, 186);   // "备份计划"

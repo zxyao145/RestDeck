@@ -14,6 +14,7 @@ public sealed record ResticResult(int ExitCode, string Stdout, string Stderr);
 public interface IResticRunner
 {
     bool IsAvailable { get; }
+    Task<string?> GetVersionAsync();
 
     /// <summary>
     /// Runs restic and returns its exit code and output. A stream with a line callback is handed over line by line as restic
@@ -61,7 +62,14 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
 
     public bool IsAvailable => Resolve() is not null;
 
-    public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
+    public async Task<string?> GetVersionAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var result = await RunAsync(new ResticCall(["version", "--json"]), repo: null, cancel: timeout.Token).ConfigureAwait(false);
+        return result.ExitCode == ResticExit.Ok ? ResticJson.ParseVersion(result.Stdout) : null;
+    }
+
+    public async Task<ResticResult> RunAsync(ResticCall call, RepoConfig? repo, Action<string>? onStdoutLine = null, Action<string>? onStderrLine = null,
         CancellationToken cancel = default)
     {
         var exe = Resolve();
@@ -79,12 +87,12 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
         foreach (var a in call.Args) psi.ArgumentList.Add(a);
         foreach (var v in new[] { "RESTIC_REPOSITORY", "RESTIC_REPOSITORY_FILE", "RESTIC_PASSWORD_FILE", "RESTIC_PASSWORD_COMMAND" })
             psi.Environment.Remove(v);
-        if (repo.Type == "S3") // a shell's temporary or profile credentials must never mix with the repo's own keys
+        if (repo?.Type == "S3") // a shell's temporary or profile credentials must never mix with the repo's own keys
             foreach (var v in new[] { "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN", "AWS_PROFILE" })
                 psi.Environment.Remove(v);
-        psi.Environment["RESTIC_PASSWORD"] = repo.Password;
-        if (repo.AccessKeyId.Length > 0) psi.Environment["AWS_ACCESS_KEY_ID"] = repo.AccessKeyId;
-        if (repo.SecretAccessKey.Length > 0) psi.Environment["AWS_SECRET_ACCESS_KEY"] = repo.SecretAccessKey;
+        psi.Environment["RESTIC_PASSWORD"] = repo?.Password;
+        if (repo?.AccessKeyId.Length > 0) psi.Environment["AWS_ACCESS_KEY_ID"] = repo.AccessKeyId;
+        if (repo?.SecretAccessKey.Length > 0) psi.Environment["AWS_SECRET_ACCESS_KEY"] = repo.SecretAccessKey;
 
         using var proc = new Process { StartInfo = psi };
         try { proc.Start(); }

@@ -15,7 +15,8 @@
         </Tooltip>
     </div>
 
-    <Table Columns="@Columns" Rows="@Rows(snaps)" Density="TableDensity.Compact" Caption="快照列表" EmptyText="没有匹配的快照" />
+    <Table Columns="@Columns" Rows="@Rows(snaps)" Density="TableDensity.Compact" Caption="快照列表" EmptyText="没有匹配的快照"
+           Class="snapshot-table focus-visible:ring-0 focus-visible:border-blue-500" />
 </div>
 
 @code {
