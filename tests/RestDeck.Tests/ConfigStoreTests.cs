@@ -17,15 +17,27 @@ public class ConfigStoreTests : IDisposable
         new(id, "backup", "p", "r", JobStatus.Warning, "t", "1s", "0 B", "cmd", new TaskStats(1, 2, 3, 4, "1 B", "2 B"), logs, "plan-1");
 
     [Fact]
-    public void Missing_file_gives_empty_config_with_machine_host()
+    public void Missing_file_gives_empty_config_with_machine_host_and_default_excludes()
     {
         var (cfg, warning) = new FileConfigStore(_dir).LoadConfig();
         Assert.Equal(AppConfig.Empty(Dns.GetHostName()).Host, cfg.Host);
         Assert.Empty(cfg.Repos);
         Assert.Empty(cfg.Plans);
-        Assert.Empty(cfg.GlobalExcludes);
+        Assert.Equal(DefaultExcludes.Lines, cfg.GlobalExcludes);
         Assert.Null(cfg.ResticPath);
         Assert.Null(warning);
+        Assert.Equal(DefaultExcludes.Lines, new FileConfigStore(_dir).LoadConfig().Config.GlobalExcludes); // seeded to disk
+    }
+
+    [Fact]
+    public void Default_excludes_keep_comments_and_drop_blank_lines()
+    {
+        Assert.Contains("# 通用操作系统垃圾文件", DefaultExcludes.Lines);
+        Assert.Contains("node_modules/", DefaultExcludes.Lines);
+        Assert.Contains("**/.history", DefaultExcludes.Lines);
+        Assert.Equal(".venv", DefaultExcludes.Lines[^1]);
+        Assert.All(DefaultExcludes.Lines, l => Assert.Equal(l.Trim(), l));
+        Assert.DoesNotContain("", DefaultExcludes.Lines);
     }
 
     [Fact]

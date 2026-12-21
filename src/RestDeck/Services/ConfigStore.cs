@@ -67,7 +67,7 @@ public sealed class FileConfigStore(string dir) : IConfigStore
         if (!File.Exists(ConfigPath))
         {
             // Pin the host now: hostnames drift with the network and restic snapshots are keyed by host.
-            var fresh = AppConfig.Empty(host);
+            var fresh = AppConfig.Empty(host) with { GlobalExcludes = DefaultExcludes.Lines };
             SaveConfig(fresh);
             return (fresh, null);
         }
