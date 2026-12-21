@@ -1,6 +1,6 @@
 @* The second instance's whole window (see AlreadyRunningApp). *@
 <div class="flex h-full w-full items-center bg-background p-4 font-sans text-[15px] text-foreground">
-    <Alert Tone="AlertTone.Warning" Title="RestDeck 已在运行中，请切换到已打开的窗口。" />
+    <Alert Tone="AlertTone.Warning" Title="RestDeck 已在运行中，请点击菜单栏或系统托盘中的 RestDeck 图标打开窗口。" />
 </div>
 
 @code {

@@ -12,6 +12,7 @@ namespace RestDeck.Tests;
 /// Mounts the real app in AwAUI's headless platform (1360×860, scale 1) and clicks through it.
 /// Coordinates come from the headless render of that layout, which is deterministic.
 /// </summary>
+[Collection("Application")]
 public sealed class UiInteractionTests : IDisposable
 {
     readonly HeadlessPlatform _platform = new() { DefaultScale = 1 };

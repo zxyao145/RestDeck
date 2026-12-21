@@ -32,6 +32,7 @@ public static class Program
             {
                 var panel = DevToolsPanel.Attach(host, ctx.Platform, ctx.Renderer, ctx.TextEngine);
                 if (openDevTools) panel.Open();
+                (Application.Current as RestDeckApp)?.InstallTray(ctx.Platform);
             })
             .RunApplication(instanceLock is null ? new AlreadyRunningApp() : new RestDeckApp { ConfigStore = config }, args);
     }
@@ -64,6 +65,7 @@ public sealed class RestDeckApp : Application
     public IConfigStore? ConfigStore { get; init; }
 
     AppStore? _store;
+    TrayIcon? _tray;
 
     public override void Initialize()
     {
@@ -103,18 +105,31 @@ public sealed class RestDeckApp : Application
         }
     }
 
+    /// <summary>Called from each window host's configuration; installs <see cref="Tray"/> once, for the main window.</summary>
+    public void InstallTray(PlatformBackend platform)
+    {
+        if (_tray is not null || Lifetime is not DesktopApplicationLifetime desktop) return;
+        _tray = Tray.Install(desktop, platform.GetService<TrayIconProvider>(),
+            OperatingSystem.IsMacOS() ? platform.GetService<NativeMenuBar>() : null, DockIcon.SetVisible);
+    }
+
     /// <summary>
-    /// Closing the window ends here: stops a running job (SIGINT, so restic releases its lock) and records it as cancelled
-    /// before the process ends. Quitting (Cmd+Q, Dock, logout) skips this; <see cref="NativeExitHook"/> covers it.
+    /// Quitting from the tray menu (or closing the window where there is no tray) ends here: stops a running job (SIGINT,
+    /// so restic releases its lock) and records it as cancelled before the process ends. Quitting through AppKit (Dock,
+    /// logout) skips this; <see cref="NativeExitHook"/> covers it.
     /// </summary>
-    public override void OnExit(int exitCode) => _store?.Shutdown();
+    public override void OnExit(int exitCode)
+    {
+        _tray?.Dispose();
+        _store?.Shutdown();
+    }
 }
 
 /// <summary>
 /// Runs an action inside native <c>exit()</c>. AppKit's <c>terminate:</c> (Cmd+Q, Dock Quit, logout) calls <c>exit()</c>
 /// from the run loop, so <see cref="RestDeckApp.OnExit"/> never runs, and .NET raises no ProcessExit for a native exit.
 /// atexit handlers run last-registered first, so this one runs before the runtime's own. The action may also run after
-/// OnExit (closing the window ends in <c>exit()</c> too), so it must be idempotent. macOS destroys the main thread's
+/// OnExit (quitting from the tray ends in <c>exit()</c> too), so it must be idempotent. macOS destroys the main thread's
 /// thread-locals before atexit handlers run: the action runs as a new managed thread, which AwAUI's dispatcher does not
 /// treat as the UI thread, so its State writes are posted to a run loop that never runs again.
 /// </summary>

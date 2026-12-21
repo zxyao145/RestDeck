@@ -32,15 +32,17 @@ dotnet run --project tools/RestDeck.Preview -- out overview plans+plan snapshots
   - Backblaze B2：`s3:https://s3.<region>.backblazeb2.com/<bucket>`
 - **本地仓库路径**（后端类型选 Local）：必须是绝对路径或以 `~/` 开头，例如 `/Volumes/<磁盘>/restic`、`~/restic-repo`。
 - **完全磁盘访问权限**：备份 `~/Documents`、`~/Desktop`、照片库等目录时，macOS 要求给启动 RestDeck 的程序（例如终端）授予"完全磁盘访问权限"。RestDeck 不会申请该权限；缺少权限时 restic 报出的 `operation not permitted` 会完整显示在任务日志里。部分文件读不到时备份以"有警告"结束，并跳过本次保留策略清理。
-- **定时计划只在程序打开期间执行**：关闭窗口后不再执行；错过的执行时间点（睡眠或程序未打开期间）不补跑；到点时同一计划上一次执行仍在运行或排队，本次跳过。
+- **关闭窗口只是隐藏**：RestDeck 常驻托盘（macOS 菜单栏 / Windows 任务栏右下角通知区域）。点窗口的关闭按钮只隐藏窗口（macOS 同时隐藏程序坞图标），正在运行的任务和定时计划照常执行；左键点托盘图标重新打开窗口，右键菜单中的「退出」是退出程序的唯一入口，macOS 的 Cmd+Q 不可用。系统不提供托盘时（部分 Linux 桌面），关闭窗口即退出程序。
+- **定时计划只在程序运行期间执行**：退出程序后不再执行；错过的执行时间点（睡眠或程序未打开期间）不补跑；到点时同一计划上一次执行仍在运行或排队，本次跳过。
 - **restic 查找顺序**：`config.json` 中的 `resticPath` → `PATH` → `/opt/homebrew/bin/restic` → `/usr/local/bin/restic`。从 Finder 启动时 `PATH` 很短，靠后两项兜底。
-- **退出**：关闭窗口和退出程序（Cmd+Q、程序坞中的"退出"、注销或关机）处理相同：有任务在运行时，先向 restic 发送 SIGINT，最多等 10 秒让它退出并释放仓库锁，再把该任务记为"已停止"；排队中的任务不再执行。restic 10 秒内仍未退出时程序照常结束，仓库可能残留锁，可在「仓库管理」中执行 Unlock。
+- **退出**：托盘菜单中的「退出」、程序坞中的"退出"、注销或关机处理相同：有任务在运行时，先向 restic 发送 SIGINT，最多等 10 秒让它退出并释放仓库锁，再把该任务记为"已停止"；排队中的任务不再执行。restic 10 秒内仍未退出时程序照常结束，仓库可能残留锁，可在「仓库管理」中执行 Unlock。
 
 ## 结构
 
 | 路径 | 内容 |
 |---|---|
-| `src/RestDeck/Program.cs` | 入口：选择配置目录、单实例锁、创建 `AppStore`、退出时停止运行中的任务 |
+| `src/RestDeck/Program.cs` | 入口：选择配置目录、单实例锁、创建 `AppStore`、安装托盘、退出时停止运行中的任务 |
+| `src/RestDeck/Tray.cs`、`DockIcon.cs` | 托盘图标：关闭窗口改为隐藏，左键打开窗口、右键菜单退出；macOS 程序坞图标随窗口显隐 |
 | `src/RestDeck/Shell.awaui` | 外壳：侧栏 + 顶栏 + restic 缺失提示 + 任务横幅 + 视图切换 + 弹窗/抽屉/Toast |
 | `src/RestDeck/Views/` | 概览、备份计划、快照与恢复、仓库管理、任务与日志、全局排除规则 |
 | `src/RestDeck/Dialogs/` | 计划编辑、恢复、仓库（连接/新建/编辑）、确认弹窗；快照文件浏览抽屉 |
