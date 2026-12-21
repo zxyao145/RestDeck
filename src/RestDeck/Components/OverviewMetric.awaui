@@ -1,0 +1,31 @@
+<Card Class="min-w-0 gap-2.5 p-4">
+    <div class="flex items-center gap-2">
+        <div class="flex size-7 items-center justify-center rounded-control bg-blue-50 dark:bg-blue-950">
+            <Icon Document="@Icon" Class="@Ui.SectionIcon" />
+        </div>
+        <text class="text-xs font-medium text-secondary">@Label</text>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+        <text class="text-2xl font-semibold tabular-nums">@Value</text>
+        @if (Warning)
+        {
+            <Badge Variant="BadgeVariant.Warning" Class="@Ui.BadgeSm">@Note</Badge>
+        }
+        else if (Note != "-" && Note != Value)
+        {
+            <text class="whitespace-nowrap text-xs text-secondary">@Note</text>
+        }
+    </div>
+    <Tooltip Content="@Detail" Class="max-w-lg wrap-anywhere" DelayMs="500">
+        <text class="min-w-0 truncate text-xs text-secondary">@Detail</text>
+    </Tooltip>
+</Card>
+
+@code {
+    public AwAUI.Svg.SvgDocument Icon { get; set; } = null!;
+    public string Label { get; set; } = "";
+    public string Value { get; set; } = "";
+    public bool Warning { get; set; }
+    public string Note { get; set; } = "";
+    public string Detail { get; set; } = "";
+}

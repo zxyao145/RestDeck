@@ -1,0 +1,17 @@
+@* Paired values in a dense table cell, with both values available on hover. *@
+<div class="flex w-full min-w-0 flex-col overflow-hidden">
+    <Tooltip Content="@(Secondary.Length == 0 ? Primary : Primary + "\n" + Secondary)" Class="@Ui.DetailTip" DelayMs="500">
+        <div class="flex min-w-0 flex-1 flex-col gap-1 py-1 text-xs">
+            <text class="truncate font-medium">@Primary</text>
+            @if (Secondary.Length > 0)
+            {
+                <text class="truncate text-secondary">@Secondary</text>
+            }
+        </div>
+    </Tooltip>
+</div>
+
+@code {
+    public string Primary { get; set; } = "";
+    public string Secondary { get; set; } = "";
+}

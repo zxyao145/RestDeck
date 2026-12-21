@@ -1,10 +1,10 @@
 @* Top header bar (48px): breadcrumb title, global search, "backup now". *@
 <div class="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-4">
-    <Breadcrumb Items="@Crumbs()" Class="min-w-0 text-[13px]" />
+    <Breadcrumb Items="@Crumbs()" Class="min-w-0 text-[15px]" />
 
-    <div class="flex items-center gap-2">
+    <div class="flex shrink-0 items-center gap-2">
         <SearchField Value="@Store.SearchQuery.Value" ValueChanged="Search" Placeholder="搜索快照 ID、路径、计划..."
-                     Size="ControlSize.Small" Class="w-64" />
+                     Size="ControlSize.Small" Class="w-52 xl:w-64" aria-label="搜索快照、路径和计划" />
 
         <Button Size="ControlSize.Small" OnClick="@(_ => Store.TriggerQuickBackup())">
             <Icon Document="@AppIcons.PlayFilled" Class="size-3" />

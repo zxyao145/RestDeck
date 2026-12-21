@@ -1,77 +1,116 @@
-@* VIEW 1: Overview — KPI cards, storage/dedup chart, repo distribution, recent operations. *@
+@* VIEW 1: Summary, recent backup volumes, storage distribution and operations. *@
 @{
     var o = Store.Overview();
     var repos = Store.FilteredRepos();
-    var tasks = Store.FilteredTasks();
-    var recent = tasks.Take(6).ToList();
+    var total = repos.Sum(r => r.DedupSizeGB);
+    var peak = o.Chart.Count == 0 ? 0 : o.Chart.Max(d => d.Run.Stats.ProcessedBytes);
+    var recent = Store.FilteredTasks().Take(6).ToList();
 }
-<div class="mx-auto flex max-w-[1400px] flex-col gap-4">
-    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <MetricCard Label="去重后存储 (Deduplicated)" Value="@o.DedupValue" Delta="@o.DedupDelta" DeltaPositive="true"
-                    Subtext="@o.RawSubtext" Icon="@AppIcons.HardDrive" Class="@KpiCard" />
-        <MetricCard Label="快照总数 (Snapshots)" Value="@o.SnapshotTotal.ToString()" Delta="@o.SnapshotDelta"
-                    Subtext="@o.LatestSnapshot" Icon="@AppIcons.Layers" Class="@KpiCard" />
-        <MetricCard Label="计划健康度 (Backup Plans)" Value="@o.PlanHealthValue" Delta="@o.PlanHealthDelta"
-                    Subtext="@o.NextRun" Icon="@AppIcons.Activity" Class="@KpiCard" />
-        <MetricCard Label="完整性校验 (Last Check)" Value="@o.CheckValue" Delta="@o.CheckDelta"
-                    Subtext="@o.CheckSubtext" Icon="@AppIcons.ShieldCheck" Class="@KpiCard" />
+<div class="mx-auto flex max-w-[1400px] flex-col gap-3">
+    <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <OverviewMetric Label="去重后存储" Icon="@AppIcons.HardDrive" Value="@o.DedupValue" Note="@o.DedupDelta" Detail="@o.RawSubtext" />
+        <OverviewMetric Label="快照总数" Icon="@AppIcons.Layers" Value="@o.SnapshotTotal.ToString()" Note="@o.SnapshotDelta" Detail="@o.LatestSnapshot" />
+        <OverviewMetric Label="计划健康度" Icon="@AppIcons.Activity" Value="@o.PlanHealthValue" Note="@(o.PlanCount == 0 ? "暂无计划" : o.PlanHealthDelta)"
+                        Warning="@(o.UnhealthyPlans > 0)" Detail="@o.NextRun" />
+        <OverviewMetric Label="上次完整性校验" Icon="@AppIcons.ShieldCheck" Value="@o.CheckValue" Note="@o.CheckDelta" Detail="@o.CheckSubtext" />
     </div>
 
-    <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
-        <Card Class="p-4 lg:col-span-2">
-            <div class="mb-3 flex items-center justify-between">
-                <div>
-                    <text class="text-[13px] font-semibold">存储增长与去重效率 (近 7 次运行)</text>
-                    <text class="text-xs text-muted">原始扫描数据量 vs. 实际去重写入仓库体积</text>
+    <div class="flex items-stretch gap-3">
+        <Card Class="min-w-0 flex-1 justify-between gap-4 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-col gap-1">
+                    <text class="text-base font-semibold">备份数据量</text>
+                    <text class="text-xs text-secondary">最近 7 次备份的扫描量与实际写入量</text>
                 </div>
                 <div class="flex items-center gap-3 text-xs text-secondary">
-                    <div class="flex items-center gap-1.5"><div class="size-2.5 rounded-xs bg-border-strong"></div><text>原始数据</text></div>
-                    <div class="flex items-center gap-1.5"><div class="size-2.5 rounded-xs bg-foreground"></div><text>去重存储</text></div>
+                    <div class="flex items-center gap-1.5"><div class="size-2.5 rounded-xs bg-blue-200 dark:bg-blue-800"></div><text>扫描</text></div>
+                    <div class="flex items-center gap-1.5"><div class="size-2.5 rounded-xs bg-blue-600 dark:bg-blue-400"></div><text>写入</text></div>
                 </div>
             </div>
-            <div class="flex h-36 items-end justify-between gap-2 px-1 pt-4">
-                @if (o.Chart.Count == 0)
-                {
-                    <text class="m-auto text-xs text-muted">暂无备份记录</text>
-                }
-                @foreach (var (d, i) in o.Chart.Select((d, i) => (d, i)))
-                {
-                    <div @key="i" class="flex flex-1 flex-col items-center gap-1.5">
-                        <div class="relative flex h-24 w-full max-w-[44px] items-end overflow-hidden rounded-t bg-surface-muted">
-                            <div class="w-full bg-border-strong" style="height: @(d.RawPct)%"></div>
-                            <div class="absolute bottom-0 left-0 w-full bg-foreground" style="height: @(d.DedupPct)%"></div>
+            @if (peak == 0)
+            {
+                <div class="flex min-h-32 flex-1 flex-col items-center justify-center gap-2 text-secondary">
+                    <Icon Document="@AppIcons.Activity" Class="size-6" />
+                    <text class="text-xs">@(o.Chart.Count == 0 ? "暂无备份记录" : "暂无备份体积数据")</text>
+                </div>
+            }
+            else
+            {
+                <div class="flex gap-3">
+                    <div class="-mt-2 flex h-32 shrink-0 flex-col items-end justify-between text-xs text-secondary tabular-nums">
+                        <text>@Fmt.Bytes(peak)</text>
+                        <text>@Fmt.Bytes(peak / 2)</text>
+                        <text>0 B</text>
+                    </div>
+                    <div class="relative flex min-w-0 flex-1 items-end justify-around gap-1">
+                        <div class="pointer-events-none absolute inset-x-0 top-0 flex h-28 flex-col justify-between">
+                            @for (int i = 0; i < 5; i++)
+                            {
+                                <div @key="i" class="h-px bg-border-subtle"></div>
+                            }
                         </div>
-                        <text class="font-mono text-[10px] text-muted tabular-nums">@d.Label</text>
+                        @foreach (var d in o.Chart)
+                        {
+                            <Tooltip @key="d.Run.Id" Content="@BarDetail(d.Run)" Class="@Ui.DetailTip">
+                                <div class="relative flex flex-col items-center gap-2">
+                                    <div class="flex h-28 items-end gap-1">
+                                        <div class="w-4 rounded-t bg-blue-200 xl:w-6 dark:bg-blue-800" style="height: @(d.RawPct)%; min-height: @(d.Run.Stats.ProcessedBytes > 0 ? 2 : 0)px"></div>
+                                        <div class="w-4 rounded-t bg-blue-600 xl:w-6 dark:bg-blue-400" style="height: @(d.DedupPct)%; min-height: @(d.Run.Stats.AddedPackedBytes > 0 ? 2 : 0)px"></div>
+                                    </div>
+                                    <text class="text-xs text-secondary tabular-nums">@d.Label</text>
+                                </div>
+                            </Tooltip>
+                        }
+                    </div>
+                </div>
+            }
+        </Card>
+
+        <Card Class="w-80 shrink-0 gap-3 p-4 xl:w-96">
+            <div class="flex items-center justify-between">
+                <text class="text-base font-semibold">仓库存储分布</text>
+                <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => Store.SwitchView(ViewIds.Repos))">
+                    <text>管理仓库</text>
+                    <Icon Document="@LucideIcons.ChevronRight" Class="size-3.5" />
+                </Button>
+            </div>
+            <div class="flex max-h-48 flex-1 flex-col gap-3 overflow-y-auto">
+                @if (repos.Count == 0)
+                {
+                    <text class="m-auto text-xs text-secondary">暂无仓库</text>
+                }
+                @foreach (var r in repos)
+                {
+                    var share = total > 0 ? r.DedupSizeGB * 100 / total : 0;
+                    <div @key="r.Id" class="flex shrink-0 flex-col gap-1.5">
+                        <div class="flex items-center justify-between gap-2 text-xs tabular-nums">
+                            <div class="flex min-w-0 flex-1 flex-col">
+                                <Tooltip Content="@(r.Name + "\n去重率 " + Ui.Num(r.DedupRatio) + "%")" Class="@Ui.DetailTip" DelayMs="500">
+                                    <text class="min-w-0 truncate font-medium">@r.Name</text>
+                                </Tooltip>
+                            </div>
+                            <text class="shrink-0 text-secondary">@Ui.Storage(r.DedupSizeGB)</text>
+                            <text class="w-14 shrink-0 text-right font-medium">@Ui.Fixed(share, 1)%</text>
+                        </div>
+                        <div class="h-1.5 overflow-hidden rounded-full bg-surface-muted">
+                            <div class="h-full rounded-full bg-blue-500 dark:bg-blue-400" style="width: @(Ui.Num(share))%"></div>
+                        </div>
                     </div>
                 }
             </div>
         </Card>
-
-        <Card Class="justify-between p-4">
-            <div>
-                <text class="mb-3 text-[13px] font-semibold">仓库存储分布</text>
-                <div class="flex flex-col gap-3">
-                    @foreach (var r in repos)
-                    {
-                        <div @key="r.Id">
-                            <div class="mb-1 flex items-center justify-between text-xs">
-                                <text class="font-mono font-medium">@r.Name</text>
-                                <text class="text-muted tabular-nums">@Ui.Num(r.DedupSizeGB) GB <span class="text-success">(@Ui.Num(r.DedupRatio)%)</span></text>
-                            </div>
-                            <Progress Value="@Math.Min(100, r.DedupSizeGB)" Size="ControlSize.Small" />
-                        </div>
-                    }
-                </div>
-            </div>
-            <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="mt-3 w-full"
-                    OnClick="@(_ => Store.SwitchView(ViewIds.Repos))">管理仓库与维护任务 →</Button>
-        </Card>
     </div>
 
-    <div class="flex flex-col gap-2">
+    <div class="flex flex-col gap-2 pt-1">
         <div class="flex items-center justify-between">
-            <text class="text-[13px] font-semibold">最近任务执行记录 (Recent Operations)</text>
-            <Button Variant="ButtonVariant.Text" Size="ControlSize.Small" OnClick="@(_ => Store.SwitchView(ViewIds.Tasks))">查看全部日志 →</Button>
+            <div class="flex items-center gap-2">
+                <Icon Document="@AppIcons.History" Class="@Ui.SectionIcon" />
+                <text class="text-base font-semibold">最近任务</text>
+            </div>
+            <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => Store.SwitchView(ViewIds.Tasks))">
+                <text>查看全部日志</text>
+                <Icon Document="@LucideIcons.ChevronRight" Class="size-3.5" />
+            </Button>
         </div>
         <Table Columns="@Columns" Rows="@Rows(recent)" Density="TableDensity.Compact" Caption="最近任务执行记录"
                EmptyText="暂无任务" SelectedIndex="@NoSelection"
@@ -83,25 +122,25 @@
 @code {
     public AppStore Store { get; set; } = null!;
 
-    const string KpiCard = "gap-2 p-4";
     const int NoSelection = -1;
+
+    static string BarDetail(TaskRecord run) =>
+        $"{run.Plan} · {run.Time}\n扫描 {Fmt.Bytes(run.Stats.ProcessedBytes)} · 写入 {Fmt.Bytes(run.Stats.AddedPackedBytes)}";
 
     static readonly TableColumn[] Columns =
     [
         new("状态", "status", Sortable: false, Width: "96px"),
-        new("操作类型", "type", Sortable: false, Width: "128px"),
-        new("计划 / 目标", "plan", Sortable: false),
+        new("计划 / 操作", "plan", Sortable: false),
         new("仓库", "repo", Sortable: false),
-        new("执行时间", "time", Sortable: false, Width: "170px"),
-        new("耗时", "duration", AlignRight: true, Sortable: false, Width: "80px"),
-        new("数据变化", "delta", AlignRight: true, Sortable: false, Width: "110px"),
+        new("执行时间", "time", Sortable: false, Width: "176px"),
+        new("耗时", "duration", AlignRight: true, Sortable: false, Width: "92px"),
+        new("数据变化", "delta", AlignRight: true, Sortable: false, Width: "120px"),
     ];
 
     static TableRow[] Rows(List<TaskRecord> tasks) => tasks.Select(t => new TableRow(
         t.Id,
         new Dictionary<string, string>
         {
-            ["type"] = t.Type,
             ["plan"] = t.Plan,
             ["repo"] = t.Repo,
             ["time"] = t.Time,
@@ -111,6 +150,11 @@
         new Dictionary<string, Node>
         {
             ["status"] = new StatusBadge { Status = t.Status },
-            ["delta"] = new Text(t.DataAdded) { Class = t.DataAdded.StartsWith('-') ? "font-mono text-xs text-warning" : "font-mono text-xs" },
+            ["plan"] = new TableDetails { Primary = t.Plan, Secondary = t.Type },
+            ["repo"] = new TableDetails { Primary = t.Repo },
+            ["delta"] = new Text(t.DataAdded)
+            {
+                Class = t.DataAdded.StartsWith('-') && t.DataAdded != "-" ? "text-xs font-medium tabular-nums text-warning" : "text-xs font-medium tabular-nums",
+            },
         })).ToArray();
 }

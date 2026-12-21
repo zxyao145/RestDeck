@@ -1,13 +1,18 @@
-@* VIEW 3: Snapshots — table with copy-id, browse files, restore, forget; policy prune. *@
+@* VIEW 3: Snapshots — browse, restore, forget and policy prune. *@
 @{ var snaps = Store.FilteredSnapshots(); }
 <div class="mx-auto flex max-w-[1400px] flex-col gap-3">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-        <text class="text-xs text-secondary">共 <span class="font-mono font-semibold text-foreground">@snaps.Count</span> 个快照 · 点击「浏览文件」可按目录树勾选单文件恢复</text>
-        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!Store.CanRunPolicyPrune)"
-                title="@(Store.CanRunPolicyPrune ? null : PruneNeedsRepo)" OnClick="@(_ => Store.RunPolicyPrune())">
-            <Icon Document="@AppIcons.Scissors" Class="size-3.5" />
-            <text>执行保留策略清理 (Prune)</text>
-        </Button>
+    <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+            <Icon Document="@AppIcons.Layers" Class="@Ui.SectionIcon" />
+            <text class="font-semibold">@snaps.Count 个快照</text>
+            <text class="ml-1 text-xs text-secondary">浏览文件可选择要恢复的目录或文件</text>
+        </div>
+        <Tooltip Content="@(Store.CanRunPolicyPrune ? "按保留策略清理快照并执行 Prune" : "请先在左侧选择一个仓库")">
+            <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!Store.CanRunPolicyPrune)" OnClick="@(_ => Store.RunPolicyPrune())">
+                <Icon Document="@AppIcons.Scissors" Class="size-3.5" />
+                <text>按保留策略清理</text>
+            </Button>
+        </Tooltip>
     </div>
 
     <Table Columns="@Columns" Rows="@Rows(snaps)" Density="TableDensity.Compact" Caption="快照列表" EmptyText="没有匹配的快照" />
@@ -16,70 +21,59 @@
 @code {
     public AppStore Store { get; set; } = null!;
 
-    const string RootPath = "/";
-    const string PruneNeedsRepo = "请先在左侧选择一个仓库";
-
     static readonly TableColumn[] Columns =
     [
-        new("Snapshot ID", "id", Sortable: false, Width: "116px"),
-        new("创建时间", "time", Sortable: false, Width: "172px"),
-        new("仓库", "repo", Sortable: false, Width: "160px"),
-        new("主机 (Host)", "host", Sortable: false, Width: "128px"),
-        new("备份路径 (Paths)", "paths", Sortable: false),
-        new("标签", "tags", Sortable: false, Width: "148px"),
-        new("大小", "size", AlignRight: true, Sortable: false, Width: "84px"),
+        new("快照 ID / 创建时间", "id", Sortable: false, Width: "192px"),
+        new("仓库 / 主机", "repo", Sortable: false, Width: "162px"),
+        new("备份路径 / 标签", "paths", Sortable: false),
+        new("大小", "size", AlignRight: true, Sortable: false, Width: "104px"),
         new("操作", "actions", AlignRight: true, Sortable: false, Width: "184px"),
     ];
-
-    /// <summary>Monospace xs cell text (the design's dense ID/path columns).</summary>
-    static Text Mono(string value) => new(value) { Class = "truncate font-mono text-xs text-secondary" };
-
-    /// <summary>Mono cell with a hover tooltip carrying the full (possibly truncated) text.</summary>
-    static Text MonoTitled(string value)
-    {
-        var cell = Mono(value);
-        cell.Attributes["title"] = value;
-        return cell;
-    }
 
     TableRow[] Rows(IReadOnlyList<Snapshot> snaps) => snaps.Select(s => new TableRow(
         s.Id,
         new Dictionary<string, string>
         {
             ["id"] = s.Id,
-            ["time"] = s.Time,
             ["repo"] = s.Repo,
-            ["host"] = s.Host,
             ["paths"] = string.Join(", ", s.Paths),
-            ["tags"] = string.Join(" ", s.Tags),
             ["size"] = s.Size,
         },
         new Dictionary<string, Node>
         {
-            ["id"] = new CopyButton { Text = s.Id, Label = s.Id, CopiedLabel = "已复制", Variant = ButtonVariant.Ghost, Class = "font-mono", OnCopy = Store.CopyText },
-            ["time"] = Mono(s.Time),
-            ["repo"] = Mono(s.Repo),
-            ["host"] = Mono(s.Host),
-            ["paths"] = MonoTitled(string.Join(", ", s.Paths)),
-            ["size"] = new Text(s.Size) { Class = "font-mono text-xs tabular-nums" },
-            ["tags"] = new Div
+            ["id"] = new Div
             {
-                Class = "flex gap-1 overflow-hidden",
-                Children = [.. s.Tags.Select(tag => new Badge { Class = Ui.BadgeMono, Children = [new Text(tag)] })],
-            },
-            ["actions"] = new Div
-            {
-                Class = "flex items-center gap-1",
+                Class = "flex flex-col items-start gap-0.5 py-1",
                 Children =
                 [
-                    new AwA.Arc.Button { Variant = ButtonVariant.Secondary, Size = ControlSize.Small, OnClick = _ => Store.OpenExplorer(s.Id), Children = [new Text("浏览文件")] },
-                    new AwA.Arc.Button { Variant = ButtonVariant.Secondary, Size = ControlSize.Small, OnClick = _ => Store.OpenRestore(s.Id, RootPath), Children = [new Text("恢复")] },
+                    new CopyButton { Text = s.Id, Label = s.Id, CopiedLabel = "已复制", Variant = ButtonVariant.Ghost, Class = "-ml-2 font-mono text-blue-700 dark:text-blue-300", OnCopy = Store.CopyText },
+                    new Text(s.Time) { Class = "text-xs text-secondary whitespace-nowrap" },
+                ],
+            },
+            ["repo"] = new TableDetails { Primary = s.Repo, Secondary = s.Host },
+            ["paths"] = new TableDetails { Primary = string.Join(", ", s.Paths), Secondary = string.Join(" ", s.Tags.Select(tag => "#" + tag)) },
+            ["size"] = new Text(s.Size) { Class = "text-xs font-medium tabular-nums" },
+            ["actions"] = new Div
+            {
+                Class = "flex items-center gap-1.5",
+                Children =
+                [
                     new AwA.Arc.Button
                     {
-                        Variant = ButtonVariant.Danger, Size = ControlSize.Small, Class = "w-7 px-0",
-                        OnClick = _ => Store.ForgetSnapshot(s.Id),
-                        Rest = new() { ["title"] = "移除快照 (Forget)", ["aria-label"] = "移除快照 (Forget)" },
-                        Children = [new Icon { Document = AppIcons.Trash2, Class = "size-3.5" }],
+                        Variant = ButtonVariant.Ghost, Size = ControlSize.Small, OnClick = _ => Store.OpenExplorer(s.Id),
+                        Children = [new Icon { Document = AppIcons.FolderTinted, Class = Ui.SectionIcon }, new Text("浏览")],
+                    },
+                    new AwA.Arc.Button { Variant = ButtonVariant.Secondary, Size = ControlSize.Small, OnClick = _ => Store.OpenRestore(s.Id, "/"), Children = [new Text("恢复")] },
+                    new Tooltip
+                    {
+                        Content = "移除快照 (Forget)",
+                        Children = [new AwA.Arc.Button
+                        {
+                            Variant = ButtonVariant.Ghost, Size = ControlSize.Small, Class = Ui.RemoveButton,
+                            OnClick = _ => Store.ForgetSnapshot(s.Id),
+                            Rest = new() { ["aria-label"] = "移除快照 " + s.Id },
+                            Children = [new Icon { Document = AppIcons.Trash2, Class = "size-4" }],
+                        }],
                     },
                 ],
             },

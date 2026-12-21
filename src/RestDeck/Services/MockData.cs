@@ -59,7 +59,7 @@ public static class MockData
     [
         new("task-101", "backup", "pg-database-dump", "prod-s3-r2", JobStatus.Success, "2026-12-19 00:15:02", "14.2s", "124.6 MiB",
             "restic -r s3:https://8a9f2c.r2.cloudflarestorage.com/restic-prod backup /var/backups/postgres /etc/postgresql --tag prod --tag db --exclude \"*.tmp\"",
-            new(4, 12, 1842, 86, "124.6 MiB", "18.4 GiB"),
+            new(4, 12, 1842, 86, "124.6 MiB", "18.4 GiB", ProcessedBytes: 19_769_734_463, AddedPackedBytes: 50_551_849),
             "open repository\nrepository 8f12c9a0 opened (version 2, compression level auto)\nusing parent snapshot 3d5a89c2\nload index files\nstart scan on [/var/backups/postgres /etc/postgresql]\nstart backup on [/var/backups/postgres /etc/postgresql]\nscan finished in 0.482s: 1858 files, 18.412 GiB\n\nFiles:           4 new,    12 changed,  1842 unmodified\nDirs:            0 new,     3 changed,    83 unmodified\nData Blobs:     84 new\nTree Blobs:      4 new\nAdded to the repository: 124.618 MiB (48.210 MiB stored)\n\nprocessed 1858 files, 18.412 GiB in 0:14\nsnapshot a8f3d91c saved",
             "plan-1"),
         new("task-102", "forget --prune", "docker-volumes", "prod-s3-r2", JobStatus.Success, "2026-12-18 02:18:40", "42.8s", "-2.14 GiB",
@@ -72,7 +72,7 @@ public static class MockData
             "using temporary cache in /tmp/restic-check-cache-928174\ncreate exclusive lock for repository\nload indexes\ncheck all packs\ncheck snapshots, trees and blobs\n[0:09] 100.00%  68 / 68 snapshots\nread 5.0% of data packs\n[1:08] 100.00%  128 / 128 packs\nno errors were found"),
         new("task-104", "backup", "macbook-workspace", "nas-sftp-home", JobStatus.Success, "2026-12-18 23:00:14", "6.4s", "18.2 MiB",
             "restic -r sftp:backup@192.168.10.50:/volume1/restic-vault backup /Users/dev/projects /Users/dev/.ssh --exclude .git --exclude node_modules",
-            new(19, 42, 14201, 1204, "18.2 MiB", "4.12 GiB"),
+            new(19, 42, 14201, 1204, "18.2 MiB", "4.12 GiB", ProcessedBytes: 4_423_816_315, AddedPackedBytes: 19_084_083),
             "open repository\nrepository 3c91a4b8 opened (version 2, compression level auto)\nusing parent snapshot 5b81a3d4\nFiles:          19 new,    42 changed, 14201 unmodified\nDirs:            2 new,    14 changed,  1188 unmodified\nAdded to the repository: 18.204 MiB (6.112 MiB stored)\nprocessed 14262 files, 4.120 GiB in 0:06\nsnapshot 7c2e104b saved",
             "plan-3"),
         new("task-100", "backup", "docker-volumes", "nas-sftp-home", JobStatus.Failed, "2026-12-16 02:00:41", "3.1s", "-",

@@ -7,14 +7,18 @@ using RestDeck.Models;
 namespace RestDeck.Services;
 
 /// <summary>One bar pair of the overview chart; both heights are percentages of the tallest raw bar.</summary>
-public sealed record ChartBar(string Label, int RawPct, int DedupPct);
+public sealed record ChartBar(string Label, int RawPct, int DedupPct, TaskRecord Run);
 
 public sealed record OverviewSummary(
     string DedupValue, string DedupDelta, string RawSubtext,
     int SnapshotTotal, string SnapshotDelta, string LatestSnapshot,
-    string PlanHealthValue, string PlanHealthDelta, string NextRun,
+    int PlanCount, int UnhealthyPlans, string NextRun,
     string CheckValue, string CheckDelta, string CheckSubtext,
-    IReadOnlyList<ChartBar> Chart);
+    IReadOnlyList<ChartBar> Chart)
+{
+    public string PlanHealthValue => $"{PlanCount - UnhealthyPlans} / {PlanCount}";
+    public string PlanHealthDelta => UnhealthyPlans == 0 ? "全部正常" : $"{UnhealthyPlans} 个异常";
+}
 
 public sealed partial class AppStore
 {
@@ -64,12 +68,12 @@ public sealed partial class AppStore
         int Pct(long v) => max <= 0 ? 0 : (int)Math.Clamp(Math.Round(v * 100.0 / max), 0, 100);
         var chart = bars.Select(t => new ChartBar(
             TryParseTime(t.Time)?.ToString("MM/dd", CultureInfo.InvariantCulture) ?? "-",
-            Pct(t.Stats.ProcessedBytes), Pct(t.Stats.AddedPackedBytes))).ToList();
+            Pct(t.Stats.ProcessedBytes), Pct(t.Stats.AddedPackedBytes), t)).ToList();
 
         return new OverviewSummary(
             RestDeck.Ui.Fixed(dedup, 1) + " GB", "去重率 " + dedupRate, $"原始数据 {RestDeck.Ui.Fixed(raw, 2)} GB · 压缩节省 {saved}",
             repos.Sum(r => r.SnapshotsCount), $"跨 {repos.Count} 个仓库", "最新快照: " + latest,
-            $"{plans.Count - unhealthy} / {plans.Count}", unhealthy == 0 ? "全部正常" : $"{unhealthy} 个异常", "下次执行: " + nextRun,
+            plans.Count, unhealthy, "下次执行: " + nextRun,
             checkValue, checkDelta, checkSub, chart);
     }
 

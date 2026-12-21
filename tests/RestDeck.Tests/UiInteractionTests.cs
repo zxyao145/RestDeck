@@ -94,6 +94,13 @@ public sealed class UiInteractionTests : IDisposable
     static IEnumerable<Element> Descendants(Element element) =>
         element.ElementChildren.SelectMany(child => Descendants(child).Prepend(child));
 
+    void ClickText(string text)
+    {
+        var r = Descendants(_rootElement).OfType<TextElement>()
+            .Single(e => e.TextContent == text).GetBoundingClientRect();
+        Click(r.X + r.Width / 2, r.Y + r.Height / 2);
+    }
+
     float FontSizeOf(string text) => Descendants(_rootElement).OfType<TextElement>()
         .Single(element => element.TextContent == text).ComputedStyle!.FontSize;
 
@@ -104,7 +111,7 @@ public sealed class UiInteractionTests : IDisposable
         Assert.Equal(14f, FontSizeOf("备份计划"));
         Assert.Equal(15f, FontSizeOf("Plans"));
         Assert.Equal(14f, FontSizeOf("当前仓库上下文"));
-        Assert.Equal(14f, FontSizeOf("原始扫描数据量 vs. 实际去重写入仓库体积"));
+        Assert.Equal(14f, FontSizeOf("最近 7 次备份的扫描量与实际写入量"));
         var search = Assert.Single(Descendants(_rootElement).OfType<InputElement>());
         Assert.True(search.ComputedStyle!.FontSize >= 14f);
     }
@@ -128,8 +135,42 @@ public sealed class UiInteractionTests : IDisposable
     [Fact]
     public void Clicking_a_recent_operation_row_opens_its_logs()
     {
-        Click(600, 639);  // third row: check / Integrity Check (Arc Table row click); the stat cards now show loaded data, which moved the table down 28px
+        ClickText("Integrity Check");
         Assert.Equal(ViewIds.Tasks, _store.CurrentView.Value);
+        Assert.Equal("task-103", _store.SelectedTaskId.Value);
+    }
+
+    [Fact]
+    public void Storage_distribution_is_relative_to_the_visible_repositories()
+    {
+        Assert.Contains("60.5%", _rootElement.TextContent); // 86.4 GB of 142.8 GB
+        _store.SelectedRepo.Value = "prod-s3-r2";
+        Frames(4);
+        Assert.Contains("100.0%", _rootElement.TextContent);
+    }
+
+    [Fact]
+    public void Snapshot_restore_button_keeps_the_filtered_snapshot_and_root_path()
+    {
+        _store.SwitchView(ViewIds.Snapshots);
+        _store.SearchQuery.Value = "7c2e104b";
+        Frames(4);
+        ClickText("恢复");
+
+        Assert.Equal("7c2e104b", _store.Restore.Value!.SnapshotId);
+        Assert.Equal("/", _store.Restore.Value.Include);
+    }
+
+    [Fact]
+    public void Selecting_a_task_for_deletion_keeps_the_displayed_log()
+    {
+        _store.SwitchView(ViewIds.Tasks);
+        Frames(4);
+        ClickText("Integrity Check");
+        Assert.Equal("task-103", _store.SelectedTaskId.Value);
+        ClickText("选择");
+        ClickText("macbook-workspace");
+        Assert.Equal(["task-104"], _store.SelectedTaskIds.Value);
         Assert.Equal("task-103", _store.SelectedTaskId.Value);
     }
 
@@ -160,9 +201,7 @@ public sealed class UiInteractionTests : IDisposable
         Frames(4);
 
         // The other target has never run, so only the failed repo offers a log.
-        var log = Descendants(_rootElement).OfType<TextElement>().Single(e => e.TextContent == "查看日志");
-        var r = log.GetBoundingClientRect();
-        Click(r.X + r.Width / 2, r.Y + r.Height / 2);
+        ClickText("查看日志");
 
         Assert.Equal(ViewIds.Tasks, _store.CurrentView.Value);
         Assert.Equal("task-100", _store.SelectedTaskId.Value);
@@ -221,7 +260,10 @@ public sealed class UiInteractionTests : IDisposable
     public void Explorer_selects_navigates_into_folder_and_back_up()
     {
         _store.CurrentView.Value = ViewIds.Snapshots;
-        _store.OpenExplorer("a8f3d91c");
+        _store.SearchQuery.Value = "a8f3d91c";
+        Frames(4);
+        ClickText("浏览");
+        Assert.Equal("a8f3d91c", _store.Explorer.Value!.SnapshotId);
         Frames(30);
 
         Click(643, 184);  // first row checkbox ("var/")

@@ -1,85 +1,119 @@
-@* VIEW 4: Repositories — backend cards with lock state, dedup stats, check / prune / unlock. *@
+@* VIEW 4: Repository status, storage and maintenance. *@
+@{ var repos = Store.FilteredRepos(); }
 <div class="mx-auto flex max-w-[1400px] flex-col gap-3">
     <div class="flex items-center justify-between">
-        <text class="text-xs text-secondary">管理 Cloudflare R2、Backblaze B2 (S3)、本地硬盘等仓库，支持校验、清理与解锁</text>
+        <text class="text-xs text-secondary">共 <span class="font-semibold text-foreground">@repos.Count</span> 个仓库 · 管理存储位置、完整性校验与空间清理</text>
         <Button Size="ControlSize.Small" OnClick="@(_ => Store.OpenRepoEditor())">
             <Icon Document="@LucideIcons.Plus" Class="size-3.5" />
             <text>添加仓库</text>
         </Button>
     </div>
 
-    <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        @foreach (var r in Store.FilteredRepos())
+    @if (repos.Count == 0)
+    {
+        <Card Class="items-center gap-3 py-12 text-secondary">
+            <Icon Document="@AppIcons.Database" Class="size-6" />
+            <text class="text-xs">@(Store.Repos.Value.Count == 0 ? "添加一个仓库，开始备份" : "没有匹配的仓库")</text>
+        </Card>
+    }
+    <div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
+        @foreach (var r in repos)
         {
-            <Card @key="r.Id" Class="justify-between gap-3 p-4">
-                <div class="flex flex-col gap-2">
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-2">
-                            <text class="font-mono text-sm font-semibold">@r.Name</text>
-                            <Badge Variant="BadgeVariant.Outline" Class="@Ui.BadgeMono">@r.Type</Badge>
-                        </div>
-                        @if (r.Loading)
-                        {
-                            <Badge Variant="BadgeVariant.Secondary" Class="@Ui.BadgeSm">
-                                <text>加载中</text>
-                            </Badge>
-                        }
-                        else if (r.Error is not null)
-                        {
-                            <Badge Variant="BadgeVariant.Danger" Class="@Ui.BadgeSm">
-                                <text>不可用</text>
-                            </Badge>
-                        }
-                        else if (r.Locked)
-                        {
-                            <Badge Variant="BadgeVariant.Warning" Class="@Ui.BadgeSm">
-                                <Icon Document="@AppIcons.Lock" Class="size-3" />
-                                <text>已锁定 (Locked)</text>
-                            </Badge>
-                        }
-                        else
-                        {
-                            <Badge Variant="BadgeVariant.Success" Class="@Ui.BadgeSm">
-                                <Icon Document="@AppIcons.Unlock" Class="size-3" />
-                                <text>就绪</text>
-                            </Badge>
-                        }
+            <Card @key="r.Id" Class="min-w-0 justify-between overflow-hidden">
+                <div class="flex items-center gap-3 px-4 pt-4">
+                    <div class="@Ui.IconTile">
+                        <Icon Document="@(r.Type == "Local" ? AppIcons.HardDrive : AppIcons.Database)" Class="size-5" />
                     </div>
-
-                    <text class="truncate rounded-control border border-border-subtle bg-surface-muted px-2.5 py-1.5 font-mono text-[11px] text-secondary" title="@r.Uri">@r.Uri</text>
-
-                    @if (r.Error is not null)
+                    <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <Tooltip Content="@r.Name" Class="@Ui.DetailTip" DelayMs="500">
+                            <div class="flex min-w-0 flex-1 items-center gap-2">
+                                <text class="min-w-0 truncate text-lg font-semibold">@r.Name</text>
+                                <Badge Variant="BadgeVariant.Outline" Class="@Ui.BadgeMono">@r.Type</Badge>
+                            </div>
+                        </Tooltip>
+                        <Tooltip Content="@r.Uri" Class="@Ui.DetailTip">
+                            <text class="min-w-0 truncate font-mono text-xs text-secondary">@r.Uri</text>
+                        </Tooltip>
+                    </div>
+                    @if (r.Loading)
                     {
-                        <text class="pt-1 text-xs text-danger">@r.Error</text>
+                        <Badge Variant="BadgeVariant.Secondary" Class="@Ui.BadgeSm">加载中</Badge>
+                    }
+                    else if (r.Error is not null)
+                    {
+                        <Badge Variant="BadgeVariant.Danger" ShowDot="true" Class="@Ui.BadgeSm">不可用</Badge>
+                    }
+                    else if (r.Locked)
+                    {
+                        <Badge Variant="BadgeVariant.Warning" Class="@Ui.BadgeSm">
+                            <Icon Document="@AppIcons.Lock" Class="size-3" />
+                            <text>已锁定</text>
+                        </Badge>
                     }
                     else
                     {
-                        <div class="grid grid-cols-3 gap-2 pt-1 text-xs tabular-nums">
-                            <div>
-                                <text class="@Ui.StatLabel">去重后体积</text>
-                                <text class="font-semibold">@Ui.Num(r.DedupSizeGB) GB <span class="font-normal text-success">(@Ui.Num(r.DedupRatio)%)</span></text>
-                            </div>
-                            <div>
-                                <text class="@Ui.StatLabel">加密与压缩</text>
-                                <text class="font-mono text-[11px]">AES-256 · @r.Compression</text>
-                            </div>
-                            <div>
-                                <text class="@Ui.StatLabel">上次校验</text>
-                                <text>@r.LastCheck</text>
-                            </div>
-                        </div>
+                        <Badge Variant="BadgeVariant.Success" ShowDot="true" Class="@Ui.BadgeSm">就绪</Badge>
                     }
                 </div>
 
-                <div class="flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
-                    <text class="text-xs text-muted tabular-nums">@r.SnapshotsCount 个快照</text>
-                    <div class="flex items-center gap-1.5">
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenRepoEditor(r.Id))">编辑</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenRepoCopy(r.Id))">复制</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RemoveRepo(r.Id))">移除</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.CheckRepo(r.Id))">Check 校验</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.PruneRepo(r.Id))">Prune 清理</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="@(r.Locked ? UnlockWarn : null)" OnClick="@(_ => Store.UnlockRepo(r.Id))">Unlock 解锁</Button>
+                @if (r.Error is not null)
+                {
+                    <text class="wrap-anywhere p-4 text-xs text-danger">@r.Error</text>
+                }
+                else
+                {
+                    <div class="flex gap-3 px-4 py-5 text-xs tabular-nums">
+                        <div class="flex min-w-0 flex-[1.2] flex-col gap-1.5">
+                            <text class="@Ui.StatLabel">去重后体积</text>
+                            <Tooltip Content="@(Ui.Num(r.DedupSizeGB) + " GB")">
+                                <text class="min-w-0 truncate font-semibold">@Ui.Storage(r.DedupSizeGB)</text>
+                            </Tooltip>
+                        </div>
+                        <div class="@Stat">
+                            <text class="@Ui.StatLabel">去重率</text>
+                            <text class="font-medium">@Ui.Num(r.DedupRatio)%</text>
+                        </div>
+                        <div class="@Stat">
+                            <text class="@Ui.StatLabel">快照总数</text>
+                            <text class="font-medium">@r.SnapshotsCount</text>
+                        </div>
+                        <div class="flex flex-[1.5] flex-col gap-1.5 border-l border-border-subtle pl-3">
+                            <text class="@Ui.StatLabel">上次校验</text>
+                            <text class="font-medium">@r.LastCheck</text>
+                        </div>
+                    </div>
+                }
+
+                <div class="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface-muted px-4 py-2.5">
+                    <div class="flex min-w-0 items-center gap-1.5 text-secondary">
+                        <Icon Document="@AppIcons.ShieldCheck" Class="size-4 shrink-0" />
+                        <Tooltip Content="@(r.Encryption + " · " + r.Compression)">
+                            <text class="min-w-0 truncate text-xs">AES-256 · @r.Compression</text>
+                        </Tooltip>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1.5">
+                        <Tooltip Content="编辑仓库">
+                            <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Class="w-7 px-0" aria-label="@("编辑仓库 " + r.Name)" OnClick="@(_ => Store.OpenRepoEditor(r.Id))">
+                                <Icon Document="@LucideIcons.Settings" Class="size-4" />
+                            </Button>
+                        </Tooltip>
+                        <Tooltip Content="复制仓库配置">
+                            <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Class="w-7 px-0" aria-label="@("复制仓库配置 " + r.Name)" OnClick="@(_ => Store.OpenRepoCopy(r.Id))">
+                                <Icon Document="@LucideIcons.Copy" Class="size-4" />
+                            </Button>
+                        </Tooltip>
+                        <Tooltip Content="移除仓库">
+                            <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Class="@Ui.RemoveButton" aria-label="@("移除仓库 " + r.Name)" OnClick="@(_ => Store.RemoveRepo(r.Id))">
+                                <Icon Document="@AppIcons.Trash2" Class="size-4" />
+                            </Button>
+                        </Tooltip>
+                        <div class="mx-1.5 h-4 w-px bg-border"></div>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.CheckRepo(r.Id))">校验</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.PruneRepo(r.Id))">清理</Button>
+                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="@(r.Locked ? UnlockWarn : null)" OnClick="@(_ => Store.UnlockRepo(r.Id))">
+                            <Icon Document="@AppIcons.Unlock" Class="size-3.5" />
+                            <text>解锁</text>
+                        </Button>
                     </div>
                 </div>
             </Card>
@@ -90,5 +124,6 @@
 @code {
     public AppStore Store { get; set; } = null!;
 
+    const string Stat = "flex flex-1 flex-col gap-1.5 border-l border-border-subtle pl-3";
     const string UnlockWarn = "border-warning/50 text-warning";
 }

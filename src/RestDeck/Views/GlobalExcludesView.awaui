@@ -6,60 +6,99 @@
     bool dirty = Store.GlobalExcludesDirty();
 }
 <div class="mx-auto flex h-full min-h-[420px] max-w-[1400px] flex-col gap-3">
-    <div class="flex items-center justify-between">
-        <text class="text-xs text-secondary">对所有备份计划生效，执行时与计划自己的排除规则合并</text>
+    <div class="flex items-center justify-between gap-3">
+        <text class="text-xs text-secondary">保存后对所有备份计划生效</text>
         <div class="flex items-center gap-2">
             @if (dirty)
             {
-                <Badge Variant="BadgeVariant.Warning" ShowDot="true" Class="@Ui.BadgeSm">有未保存的修改</Badge>
+                <Badge Variant="BadgeVariant.Warning" ShowDot="true" Class="@Ui.BadgeSm">未保存</Badge>
             }
-            <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!dirty)" OnClick="@(_ => Store.DiscardGlobalExcludes())">撤销修改</Button>
-            <Button Size="ControlSize.Small" Disabled="@(!dirty)" OnClick="@(_ => Store.SaveGlobalExcludes())">保存</Button>
+            <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(!dirty)" OnClick="@(_ => Store.DiscardGlobalExcludes())">
+                <Icon Document="@AppIcons.RotateCcw" Class="size-3.5" />
+                <text>撤销修改</text>
+            </Button>
+            <Button Size="ControlSize.Small" Disabled="@(!dirty)" OnClick="@(_ => Store.SaveGlobalExcludes())">保存规则</Button>
         </div>
     </div>
 
-    <div class="flex min-h-0 flex-1 flex-row gap-3">
-        <Card Class="min-w-0 flex-1 overflow-hidden">
+    <div class="flex min-h-0 flex-1 gap-3">
+        <Card Class="min-w-0 flex-1 overflow-hidden focus-within:border-blue-500">
             <div class="@Ui.PanelHeader">
-                <text class="text-xs font-semibold">规则 (每行一条)</text>
-                <text class="text-[11px] text-muted tabular-nums">@(count + " 条")</text>
+                <div class="flex items-center gap-2">
+                    <Icon Document="@AppIcons.Scissors" Class="@Ui.SectionIcon" />
+                    <text class="font-semibold">排除规则</text>
+                    <Badge Class="@Ui.BadgeSm">@(count + " 条")</Badge>
+                </div>
+                <text class="text-xs text-secondary">每行一条，# 开头为注释</text>
             </div>
-            @* An AwAUI textarea is not a scroll container: it grows to its text (field-sizing-content) inside this one. *@
+            @* The textarea grows to its text inside the scroll container. *@
             <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
                 <Textarea Id="global-excludes" Ref="_area" Value="@text" ValueChanged="Edit" Placeholder="@Placeholder" aria-label="全局排除规则"
-                          Class="grow shrink-0 field-sizing-content resize-none rounded-none border-0 bg-transparent px-3.5 py-2.5 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0" />
+                          Class="grow shrink-0 field-sizing-content resize-none rounded-none border-0 bg-transparent p-4 font-mono text-xs leading-6 shadow-none focus-visible:ring-0" />
             </div>
         </Card>
 
-        <div class="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto">
-            <Card Class="gap-1.5 p-3.5 text-[11px] text-secondary">
-                <text class="mb-0.5 text-xs font-semibold text-foreground">合并方式</text>
-                <text>最终规则 = 全局规则 + 计划规则，全局在前，重复的规则只保留后一条。</text>
-                <text>restic 以最后一条匹配的规则为准，计划里写 !pattern 可以放行全局排除的内容。</text>
-                <text>目录一旦被排除，其中的文件无法再用 ! 放行。</text>
+        <div class="flex w-80 shrink-0 flex-col gap-3 overflow-y-auto xl:w-[400px]">
+            <Card Class="shrink-0 overflow-hidden">
+                <div class="@Ui.PanelHeader">
+                    <div class="flex items-center gap-2">
+                        <Icon Document="@AppIcons.Layers" Class="@Ui.SectionIcon" />
+                        <text class="font-semibold">合并预览</text>
+                    </div>
+                    <text class="text-xs text-secondary">按当前内容计算</text>
+                </div>
+                <div class="flex flex-col px-4 pb-2 text-xs tabular-nums">
+                    @if (Store.Plans.Value.Count == 0)
+                    {
+                        <text class="py-3 text-secondary">暂无备份计划</text>
+                    }
+                    else
+                    {
+                        <div class="flex items-center py-2 text-secondary">
+                            <text class="min-w-0 flex-1">计划名称</text>
+                            <text class="@CountCell">全局</text>
+                            <text class="@CountCell">计划</text>
+                            <text class="@TotalCell">合并后</text>
+                        </div>
+                    }
+                    @foreach (var p in Store.Plans.Value)
+                    {
+                        var merged = ResticCli.MergeExcludes(lines, p.Excludes);
+                        <div @key="p.Id" class="flex items-center border-t border-border-subtle py-2">
+                            <div class="flex min-w-0 flex-1 flex-col">
+                                <Tooltip Content="@p.Name" Class="@Ui.DetailTip" DelayMs="500">
+                                    <text class="min-w-0 truncate font-medium">@p.Name</text>
+                                </Tooltip>
+                            </div>
+                            <text class="@CountCell">@count</text>
+                            <text class="@CountCell">@ResticCli.ExcludeRules(p.Excludes).Count</text>
+                            <text class="@(TotalCell + " font-semibold text-blue-700 dark:text-blue-300")">@merged.Count</text>
+                        </div>
+                    }
+                </div>
             </Card>
 
-            <Card Class="gap-1.5 p-3.5 text-[11px] text-secondary">
-                <text class="mb-0.5 text-xs font-semibold text-foreground">写法</text>
+            <Card Class="shrink-0 gap-2 p-4">
+                <div class="mb-1 flex items-center gap-2">
+                    <Icon Document="@AppIcons.FileText" Class="@Ui.SectionIcon" />
+                    <text class="font-semibold">规则写法</text>
+                </div>
                 @foreach (var (pattern, meaning) in Syntax)
                 {
-                    <div @key="pattern" class="flex items-start gap-2">
-                        <text class="w-20 shrink-0 font-mono text-foreground">@pattern</text>
-                        <text>@meaning</text>
+                    <div @key="pattern" class="flex items-start gap-3 text-xs">
+                        <text class="w-20 shrink-0 rounded-md bg-surface-muted px-1.5 py-0.5 font-mono">@pattern</text>
+                        <text class="min-w-0 flex-1 py-0.5 text-secondary">@meaning</text>
                     </div>
                 }
             </Card>
 
-            <Card Class="p-3.5 text-[11px]">
-                <text class="mb-2 text-xs font-semibold">合并结果 (按当前内容)</text>
-                @foreach (var p in Store.Plans.Value)
-                {
-                    var merged = ResticCli.MergeExcludes(lines, p.Excludes);
-                    <div @key="p.Id" class="flex items-center justify-between gap-2 border-t border-border-subtle py-1.5">
-                        <text class="truncate font-mono">@p.Name</text>
-                        <text class="shrink-0 text-muted tabular-nums">@MergeSummary(p.Excludes, count, merged)</text>
-                    </div>
-                }
+            <Card Class="shrink-0 gap-2 p-4 text-xs text-secondary">
+                <div class="flex items-center gap-2">
+                    <Icon Document="@LucideIcons.Info" Class="@Ui.SectionIcon" />
+                    <text class="text-[15px] font-semibold text-foreground">生效顺序</text>
+                </div>
+                <text>先应用全局规则，再应用计划规则。重复的规则只保留最后一条，匹配结果以最后一条为准。</text>
+                <text>计划里可用 !pattern 放行文件。若整个目录已被排除，目录内的文件无法单独放行。</text>
             </Card>
         </div>
     </div>
@@ -68,21 +107,20 @@
 @code {
     public AppStore Store { get; set; } = null!;
 
-    const string Placeholder = "# 对所有备份计划生效\n.DS_Store\nThumbs.db\n*.swp\nnode_modules";
+    const string CountCell = "w-12 shrink-0 text-right text-secondary";
+    const string TotalCell = "w-16 shrink-0 text-right";
+    const string Placeholder = "# 系统文件\n.DS_Store\nThumbs.db\n\n# 依赖与缓存\nnode_modules\n*.swp";
 
     static readonly (string Pattern, string Meaning)[] Syntax =
     [
-        ("# 注释", "整行忽略"),
-        ("!pattern", "取消前面规则的排除"),
-        ("* / **", "* 不跨目录，** 匹配任意层级"),
-        ("/var/tmp", "以 / 开头是从根目录开始的绝对路径"),
-        ("cache", "不以 / 开头，匹配任意层级的同名路径段"),
-        ("build/", "结尾的 / 会被忽略"),
-        ("$HOME/x", "展开环境变量，不展开 ~"),
+        ("# 注释", "忽略整行"),
+        ("!pattern", "取消前面的排除规则"),
+        ("* / **", "* 匹配单层，** 可跨目录"),
+        ("/var/tmp", "从根目录开始匹配"),
+        ("cache", "匹配任意层级的同名路径段"),
+        ("build/", "忽略末尾的斜杠"),
+        ("$HOME/x", "展开环境变量，~/ 表示主目录"),
     ];
-
-    static string MergeSummary(IReadOnlyList<string> planLines, int global, IReadOnlyList<string> merged) =>
-        $"计划 {ResticCli.ExcludeRules(planLines).Count} + 全局 {global} → {merged.Count} 条";
 
     readonly Ref<Element> _area = new();
 

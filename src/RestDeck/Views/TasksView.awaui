@@ -8,49 +8,52 @@
     var checkedIds = Store.SelectedTaskIds.Value;
 }
 <div class="mx-auto flex h-full min-h-[360px] max-w-[1400px] flex-row gap-3">
-    <Card Class="max-h-full w-80 shrink-0 overflow-hidden">
+    <Card Class="max-h-full w-[300px] shrink-0 overflow-hidden xl:w-[340px]">
         <div class="@Ui.PanelHeader">
-            <text class="text-xs font-semibold tabular-nums">执行历史 (@tasks.Count / @Store.Tasks.Value.Count)</text>
+            <div class="flex items-center gap-2">
+                <Icon Document="@AppIcons.History" Class="@Ui.SectionIcon" />
+                <text class="font-semibold">执行历史</text>
+                <text class="text-xs text-secondary tabular-nums">@tasks.Count / @Store.Tasks.Value.Count</text>
+            </div>
             <div class="flex items-center gap-1.5">
                 @if (!selecting)
                 {
                     <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.SetTaskSelecting(true))">选择</Button>
                 }
-                <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="text-danger" OnClick="@(_ => Store.ClearTaskHistory())">清空</Button>
+                <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Class="hover:text-danger" OnClick="@(_ => Store.ClearTaskHistory())">清空</Button>
             </div>
         </div>
-        <div class="grid shrink-0 grid-cols-2 gap-2 border-b border-border px-3 py-2">
+        <div class="grid shrink-0 grid-cols-2 gap-2 border-b border-border-subtle px-3 py-2.5">
             <Select Options="@PlanOptions()" Value="@PlanFilterValue()" ValueChanged="SetPlanFilter" Size="ControlSize.Small" Class="w-full" aria-label="按计划筛选" />
             <Select Options="@RepoOptions()" Value="@Store.SelectedRepo.Value" ValueChanged="SetRepoFilter" Size="ControlSize.Small" Class="w-full" aria-label="按仓库筛选" />
         </div>
-        <div class="flex min-h-0 flex-1 flex-col divide-y divide-border-subtle overflow-y-auto">
+        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
             @foreach (var t in tasks)
             {
-                bool isSel = selected?.Id == t.Id;
+                bool isSel = selecting ? checkedIds.Contains(t.Id) : selected?.Id == t.Id;
                 bool running = t.Status == JobStatus.Running;
-                <UIButton @key="t.Id" Class="@(isSel && !selecting ? ItemSelected : ItemIdle)" OnClick="@(_ => ClickRow(t.Id))">
-                    <div class="mb-1 flex w-full items-center justify-between">
-                        <div class="flex items-center gap-1.5">
-                            @if (selecting && !running)
-                            {
-                                <Checkbox Checked="@checkedIds.Contains(t.Id)" Class="pointer-events-none" aria-label="选择此记录" />
-                            }
-                            <div class="@DotClass(t.Status)"></div>
-                            <text class="font-mono text-[11px] font-semibold">@t.Type</text>
-                        </div>
-                        <text class="font-mono text-[10px] text-muted tabular-nums">@t.Duration</text>
-                    </div>
-                    <div class="flex w-full items-center justify-between gap-2">
-                        <text class="min-w-0 truncate text-xs font-medium">@t.Plan</text>
-                        @if (Fmt.TaskSize(t.Stats) is { } size)
+                <UIButton @key="t.Id" Class="@(isSel ? ItemSelected : ItemIdle)" OnClick="@(_ => ClickRow(t.Id))">
+                    <div class="flex w-full items-center gap-2">
+                        @if (selecting && !running)
                         {
-                            <text class="shrink-0 font-mono text-[10px] text-muted tabular-nums">@size</text>
+                            <Checkbox Checked="@isSel" Class="pointer-events-none" aria-label="选择此记录" />
                         }
+                        <text class="min-w-0 flex-1 truncate font-semibold">@t.Plan</text>
+                        <StatusBadge Status="@t.Status" />
                     </div>
-                    <div class="mt-1 flex w-full items-center justify-between font-mono text-[10px] text-muted tabular-nums">
-                        <text>@t.Repo</text>
-                        <text>@TimeOfDay(t.Time)</text>
+                    <div class="@ItemDetails">
+                        <Icon Document="@AppIcons.Database" Class="size-3.5 shrink-0" />
+                        <text class="min-w-0 flex-1 truncate">@t.Repo</text>
+                        <text class="shrink-0">@t.Duration</text>
                     </div>
+                    <div class="@ItemDetails">
+                        <text class="min-w-0 flex-1 truncate font-mono">@t.Type</text>
+                        <text class="shrink-0">@ShortTime(t.Time)</text>
+                    </div>
+                    @if (Fmt.TaskSize(t.Stats) is { } size)
+                    {
+                        <text class="w-full truncate text-xs text-secondary tabular-nums">@size</text>
+                    }
                 </UIButton>
             }
         </div>
@@ -67,59 +70,76 @@
         }
     </Card>
 
-    @if (selected is not null)
-    {
-        <Card Class="min-h-[360px] min-w-0 flex-1 overflow-hidden">
-            <div class="@Ui.PanelHeader">
-                <div class="flex min-w-0 items-center gap-2">
-                    <Icon Document="@AppIcons.Terminal" Class="size-3.5 shrink-0 text-success" />
-                    <text class="truncate font-mono text-xs font-semibold">@selected.Plan (@selected.Type)</text>
+    <Card Class="min-h-[360px] min-w-0 flex-1 overflow-hidden">
+        @if (selected is null)
+        {
+            <div class="m-auto flex flex-col items-center gap-3 text-secondary">
+                <Icon Document="@AppIcons.Terminal" Class="size-6" />
+                <text class="text-xs">@(Store.Tasks.Value.Count == 0 ? "暂无任务记录" : "没有符合筛选条件的任务")</text>
+            </div>
+        }
+        else
+        {
+            <div class="flex shrink-0 items-center gap-3 border-b border-border-subtle p-4">
+                <div class="hidden xl:flex">
+                    <div class="@Ui.IconTile">
+                        <Icon Document="@AppIcons.Terminal" Class="size-5" />
+                    </div>
                 </div>
-                <div class="flex shrink-0 items-center gap-1.5">
-                    <CopyButton Text="@selected.Command" Label="Copy Command" CopiedLabel="已复制" OnCopy="Store.CopyText" />
-                    <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="text-danger" Disabled="@(selected.Status == JobStatus.Running)"
-                            OnClick="@(_ => Store.DeleteTask(selected.Id))">删除</Button>
+                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                    <Tooltip Content="@selected.Plan" Class="@Ui.DetailTip" DelayMs="500">
+                        <div class="flex min-w-0 flex-1 items-center gap-2">
+                            <text class="min-w-0 truncate text-lg font-semibold">@selected.Plan</text>
+                            <StatusBadge Status="@selected.Status" />
+                        </div>
+                    </Tooltip>
+                    <Tooltip Content="@(selected.Repo + " · " + selected.Time + " · " + selected.Duration)" Class="@Ui.DetailTip" DelayMs="500">
+                        <text class="min-w-0 truncate text-xs text-secondary tabular-nums">@selected.Repo · @selected.Time · @selected.Duration</text>
+                    </Tooltip>
+                </div>
+                <div class="flex shrink-0 items-center gap-2">
+                    <CopyButton Text="@selected.Command" Label="复制命令" CopiedLabel="已复制" OnCopy="Store.CopyText" />
+                    <Tooltip Content="删除任务记录">
+                        <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Class="@Ui.RemoveButton" Disabled="@(selected.Status == JobStatus.Running)"
+                                aria-label="删除任务记录" OnClick="@(_ => Store.DeleteTask(selected.Id))">
+                            <Icon Document="@AppIcons.Trash2" Class="size-4" />
+                        </Button>
+                    </Tooltip>
                 </div>
             </div>
 
-            <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3.5">
-                <text class="shrink-0 break-all rounded-control border border-border-subtle bg-surface-muted px-3 py-2 font-mono text-xs leading-relaxed">$ @selected.Command</text>
-
-                <div class="grid grid-cols-2 gap-2 font-mono text-xs tabular-nums sm:grid-cols-4">
-                    <div><text class="@Ui.StatLabel">Files (New/Chg)</text><text>@selected.Stats.FilesNew / @selected.Stats.FilesChanged</text></div>
-                    <div><text class="@Ui.StatLabel">Unmodified</text><text>@selected.Stats.FilesUnchanged</text></div>
-                    <div><text class="@Ui.StatLabel">Data Added</text><text class="text-success">@selected.Stats.DataAdded</text></div>
-                    <div><text class="@Ui.StatLabel">Processed</text><text>@selected.Stats.Processed</text></div>
+            <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
+                <div class="grid shrink-0 grid-cols-2 gap-3 text-xs tabular-nums xl:grid-cols-4">
+                    <div class="@Stat"><text class="@Ui.StatLabel">新增 / 修改文件</text><text>@selected.Stats.FilesNew / @selected.Stats.FilesChanged</text></div>
+                    <div class="@Stat"><text class="@Ui.StatLabel">未修改文件</text><text>@selected.Stats.FilesUnchanged</text></div>
+                    <div class="@Stat"><text class="@Ui.StatLabel">数据变化</text><text>@selected.Stats.DataAdded</text></div>
+                    <div class="@Stat"><text class="@Ui.StatLabel">已处理</text><text>@selected.Stats.Processed</text></div>
                 </div>
 
-                <CodeBlock Code="@selected.Logs" FileName="output.log" ShowCopyButton="false" Class="shrink-0" />
+                <div class="flex shrink-0 flex-col gap-2">
+                    <div class="flex items-center gap-2">
+                        <text class="text-xs font-semibold">执行命令</text>
+                        <text class="font-mono text-xs text-secondary">@selected.Type</text>
+                    </div>
+                    <text class="wrap-anywhere rounded-control border border-border-subtle bg-surface-muted px-3 py-2 font-mono text-xs leading-relaxed"><span class="text-blue-600 dark:text-blue-400">$ </span>@selected.Command</text>
+                </div>
+                @* Wrap long output lines while preserving indentation and the original line numbers. *@
+                <CodeBlock Code="@selected.Logs" FileName="output.log" ShowCopyButton="false" Class="min-w-0 shrink-0 [&_.whitespace-pre]:min-w-0 [&_.whitespace-pre]:whitespace-pre-wrap [&_.whitespace-pre]:wrap-anywhere" />
             </div>
-        </Card>
-    }
+        }
+    </Card>
 </div>
 
 @code {
     public AppStore Store { get; set; } = null!;
 
-    const string ItemBase = "flex w-full cursor-pointer flex-col items-stretch px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring";
-    const string ItemSelected = ItemBase + " bg-surface-muted";
-    const string ItemIdle = ItemBase + " hover:bg-surface-muted/60";
-    const string DotOk = "size-1.5 rounded-full bg-success";
-    const string DotRunning = "size-1.5 animate-pulse rounded-full bg-warning";
-    const string DotWarning = "size-1.5 rounded-full bg-warning";
-    const string DotFailed = "size-1.5 rounded-full bg-danger";
-    const string DotStopped = "size-1.5 rounded-full bg-muted";
+    const string Stat = "flex min-w-0 flex-col gap-1 font-medium";
+    const string ItemDetails = "flex w-full items-center gap-1.5 text-xs text-secondary tabular-nums";
+    const string ItemBase = "flex w-full shrink-0 cursor-pointer flex-col items-stretch gap-1.5 border-b border-l-[3px] border-b-border-subtle px-3 py-3 text-left outline-none transition-colors focus-visible:inset-ring-2 focus-visible:inset-ring-focus-ring";
+    const string ItemSelected = ItemBase + " border-l-blue-500 bg-blue-50 dark:bg-blue-950";
+    const string ItemIdle = ItemBase + " border-l-transparent hover:bg-surface-muted";
 
-    static string DotClass(JobStatus s) => s switch
-    {
-        JobStatus.Running => DotRunning,
-        JobStatus.Success => DotOk,
-        JobStatus.Warning => DotWarning,
-        JobStatus.Failed => DotFailed,
-        _ => DotStopped,
-    };
-
-    static string TimeOfDay(string time) => time.Split(' ') is [_, var hms, ..] ? hms : time;
+    static string ShortTime(string time) => time.Length == 19 && time[4] == '-' ? time[5..] : time;
 
     IReadOnlyList<SelectOption> PlanOptions() =>
         [new("all", "全部计划"), .. Store.Plans.Value.Select(p => new SelectOption(p.Id, p.Name))];

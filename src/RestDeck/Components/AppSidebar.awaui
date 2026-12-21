@@ -3,11 +3,11 @@
 <div class="flex h-full w-[220px] shrink-0 flex-col border-r border-border bg-surface">
     <div class="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3.5">
         <Icon Document="@AppIcons.Logo" Class="size-6" />
-        <text class="text-[14px] font-semibold tracking-tight">RestDeck</text>
+        <text class="text-base font-semibold tracking-tight">RestDeck</text>
     </div>
 
     <div class="border-b border-border p-2.5">
-        <text class="mb-1.5 px-1 text-[10px] font-medium uppercase tracking-wider text-muted">当前仓库上下文</text>
+        <text class="mb-1.5 px-1 text-[10px] font-medium text-secondary">当前仓库上下文</text>
         <Select Options="@RepoOptions()" Value="@Store.SelectedRepo.Value" ValueChanged="SelectRepo" Size="ControlSize.Small" Class="w-full" />
     </div>
 
@@ -17,21 +17,21 @@
             bool active = Store.CurrentView.Value == item.Id;
             <UIButton @key="item.Id" Class="@(active ? NavActive : NavIdle)" OnClick="@(_ => Store.SwitchView(item.Id))">
                 <div class="flex items-center gap-2">
-                    <Icon Document="@AppIcons.ForNav(item.Id)" Class="size-3.5" />
+                    <Icon Document="@AppIcons.ForNav(item.Id)" Class="size-4" />
                     <text>@item.Label</text>
                 </div>
-                <text class="text-[15px] text-muted">@item.En</text>
+                <text class="text-[15px] font-normal text-secondary">@item.En</text>
             </UIButton>
         }
 
-        <text class="mb-1 mt-3 px-2.5 text-[10px] font-medium uppercase tracking-wider text-muted">全局设置</text>
+        <text class="mb-1 mt-3 px-2.5 text-[10px] font-medium text-secondary">全局设置</text>
         @{ bool excludesActive = Store.CurrentView.Value == ViewIds.Excludes; }
         <UIButton Class="@(excludesActive ? NavActive : NavIdle)" OnClick="@(_ => Store.SwitchView(ViewIds.Excludes))">
             <div class="flex items-center gap-2">
-                <Icon Document="@AppIcons.Scissors" Class="size-3.5" />
+                <Icon Document="@AppIcons.Scissors" Class="size-4" />
                 <text>@Nav.Excludes.Label</text>
             </div>
-            <text class="text-[10px] text-muted">@(ResticCli.ExcludeRules(Store.GlobalExcludes.Value).Count + " 条")</text>
+            <text class="rounded-control bg-surface-muted px-1.5 text-xs text-secondary tabular-nums">@(ResticCli.ExcludeRules(Store.GlobalExcludes.Value).Count + " 条")</text>
         </UIButton>
     </div>
 
@@ -48,7 +48,7 @@
     public AppStore Store { get; set; } = null!;
 
     const string NavBase = "flex w-full cursor-pointer items-center justify-between rounded-control px-2.5 py-1.5 text-left text-[14px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring";
-    const string NavActive = NavBase + " bg-surface-muted text-foreground";
+    const string NavActive = NavBase + " bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300";
     const string NavIdle = NavBase + " text-secondary hover:bg-surface-muted hover:text-foreground";
 
     IReadOnlyList<SelectOption> RepoOptions() =>
