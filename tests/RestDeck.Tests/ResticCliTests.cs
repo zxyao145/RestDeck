@@ -57,22 +57,27 @@ public class ResticCliTests
     public void PlanPreview_exclude_file_step_and_missing_policy()
     {
         string[] rules = ["bin/", "obj/", "*.log", "*.tmp", "node_modules", ".cache"];
-        var backup = ResticCli.Backup(Repo, "h", "p", ["/opt/app"], rules, "/cfg/excludes/app.exclude", []);
-        string preview = ResticCli.PlanPreview(backup, null, rules, "/cfg/excludes/app.exclude");
-        Assert.StartsWith("# 0. 写入排除规则文件 (6 条)\nmkdir -p /cfg/excludes\ncat > /cfg/excludes/app.exclude <<'EOF'\nbin/\nobj/\n*.log\n*.tmp\nnode_modules\n.cache\nEOF\n\n# 1. 执行备份\n", preview);
+        string directory = Path.GetFullPath(FixtureHostPath.FromRoot("/cfg/excludes"));
+        string file = Path.Combine(directory, "app.exclude");
+        var backup = ResticCli.Backup(Repo, "h", "p", ["/opt/app"], rules, file, []);
+        string preview = ResticCli.PlanPreview(backup, null, rules, file);
+        Assert.StartsWith($"# 0. 写入排除规则文件 (6 条)\nmkdir -p {ResticCall.Quote(directory)}\ncat > {ResticCall.Quote(file)} <<'EOF'\nbin/\nobj/\n*.log\n*.tmp\nnode_modules\n.cache\nEOF\n\n# 1. 执行备份\n", preview);
         Assert.EndsWith("# 2. 应用保留策略\n# 未设置保留策略，跳过", preview);
     }
 
     [Fact]
     public void PlanPreview_quotes_exclude_file_path_with_spaces_consistently()
     {
-        const string file = "/Users/a b/excludes/app.exclude";
+        string directory = Path.GetFullPath(FixtureHostPath.FromRoot("/Users/a b/excludes"));
+        string file = Path.Combine(directory, "app.exclude");
+        string quotedDirectory = '"' + directory.Replace("\\", "\\\\") + '"';
+        string quotedFile = '"' + file.Replace("\\", "\\\\") + '"';
         string[] rules = ["bin/", "!obj/"];
         var backup = ResticCli.Backup(Repo, "h", "p", ["/opt/app"], rules, file, []);
         string preview = ResticCli.PlanPreview(backup, null, rules, file);
-        Assert.Contains("mkdir -p \"/Users/a b/excludes\"\n", preview);
-        Assert.Contains("cat > \"/Users/a b/excludes/app.exclude\" <<'EOF'\n", preview);
-        Assert.Contains("  --exclude-file \"/Users/a b/excludes/app.exclude\" \\\n", preview);
+        Assert.Contains($"mkdir -p {quotedDirectory}\n", preview);
+        Assert.Contains($"cat > {quotedFile} <<'EOF'\n", preview);
+        Assert.Contains($"  --exclude-file {quotedFile} \\\n", preview);
     }
 
     [Fact]
@@ -86,9 +91,14 @@ public class ResticCliTests
     [Fact]
     public void LiteralPattern_escapes_restic_glob_characters()
     {
-        Assert.Equal(@"/a/b\*c\?d\[e\]f\\g, h {i} !j", ResticCli.LiteralPattern(@"/a/b*c?d[e]f\g, h {i} !j"));
+        string expected = OperatingSystem.IsWindows() ? "/a/b[*]c[?]d[[]e]f, h {i} !j" : @"/a/b\*c\?d\[e\]f, h {i} !j";
+        Assert.Equal(expected, ResticCli.LiteralPattern("/a/b*c?d[e]f, h {i} !j"));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(@"/a/f\\g", ResticCli.LiteralPattern(@"/a/f\g"));
+
         // The CLI preview quotes the escaped pattern so a shell passes it on unchanged.
-        Assert.Equal(@"restic -r /mnt/x restore a1 --target /t --overwrite always --include ""/s/photo\\[1\\].jpg"" --json",
+        string quoted = OperatingSystem.IsWindows() ? @"""/s/photo[[]1].jpg""" : @"""/s/photo\\[1\\].jpg""";
+        Assert.Equal($"restic -r /mnt/x restore a1 --target /t --overwrite always --include {quoted} --json",
             ResticCli.Restore(Repo, "a1", "/t", [ResticCli.LiteralPattern("/s/photo[1].jpg")], "always", false).Display);
     }
 
@@ -108,9 +118,22 @@ public class ResticCliTests
     public void ExpandHome(string input, string expected) => Assert.Equal(expected, ResticCli.ExpandHome(input, "/Users/me"));
 
     [Theory]
-    [InlineData("/a", true)] [InlineData("~/a", true)] [InlineData("~", true)]
+    [InlineData("~/a", true)] [InlineData("~", true)]
     [InlineData("a/b", false)] [InlineData("./a", false)] [InlineData("~bob", false)]
     public void IsUsablePath(string p, bool ok) => Assert.Equal(ok, ResticCli.IsUsablePath(p));
+
+    [Fact]
+    public void Host_paths_must_be_fully_qualified_on_the_current_platform()
+    {
+        Assert.Equal(!OperatingSystem.IsWindows(), ResticCli.IsUsablePath("/a"));
+        Assert.Equal(OperatingSystem.IsWindows(), ResticCli.IsUsablePath(@"C:\Backups\我的 文件"));
+        Assert.Equal(OperatingSystem.IsWindows(), ResticCli.IsUsablePath("C:/Backups"));
+        Assert.Equal(OperatingSystem.IsWindows(), ResticCli.IsUsablePath(@"\\server\share\Backups"));
+        Assert.False(ResticCli.IsUsablePath(@"C:Backups"));
+        Assert.False(ResticCli.IsUsablePath(@"\Backups"));
+        Assert.Equal(Path.Combine(ResticCli.Home, "Documents", "我的 文件"),
+            ResticCli.ExpandHome("~/Documents/我的 文件", ResticCli.Home));
+    }
 
     [Theory]
     [InlineData("~/Library/Caches", "/Users/me/Library/Caches")]

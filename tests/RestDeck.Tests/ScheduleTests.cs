@@ -15,7 +15,7 @@ public class ScheduleTests
     }
 
     static PlanConfig Plan(string id, string cron = "0 2 * * *") =>
-        new(id, id, ["r1"], ["/src"], [], cron, new Retention(5, 0, 0, 0), []);
+        new(id, id, ["r1"], [FixtureHostPath.FromRoot("/src")], [], cron, new Retention(5, 0, 0, 0), []);
 
     sealed class Clock { public DateTimeOffset Now; }
 

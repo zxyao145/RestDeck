@@ -180,7 +180,7 @@ public class SnapshotTests
         await s.WhenIdle();
 
         var call = Assert.Single(runner.Calls, c => c.Call.Args.Contains("restore")).Call;
-        Assert.Contains(Path.Combine(ResticCli.Home, "Downloads/restic-restore"), call.Args);
+        Assert.Contains(Path.Combine(ResticCli.Home, "Downloads", "restic-restore"), call.Args);
         Assert.Equal(2, call.Args.Count(a => a == "--include"));
         Assert.Contains("--json", call.Args);
         Assert.Null(s.Restore.Value);
@@ -210,7 +210,8 @@ public class SnapshotTests
         await s.WhenIdle();
 
         var call = Assert.Single(runner.Calls, c => c.Call.Args.Contains("restore")).Call;
-        Assert.Equal(["/s/src/Invoice, Jan.pdf", @"/s/src/photo\[1\].jpg"], Includes(call));
+        string literal = OperatingSystem.IsWindows() ? "/s/src/photo[[]1].jpg" : @"/s/src/photo\[1\].jpg";
+        Assert.Equal(["/s/src/Invoice, Jan.pdf", literal], Includes(call));
         Assert.Equal(preview, s.Tasks.Value[0].Command);
         Assert.Equal(JobStatus.Success, s.Tasks.Value[0].Status);
     }
