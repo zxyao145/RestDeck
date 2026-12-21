@@ -163,7 +163,9 @@ public sealed class ProcessResticRunner(Func<string?> configuredPath) : IResticR
         string err;
         lock (stderr)
         {
-            if (forceKilled) stderr.Enqueue("RestDeck: restic 未在 30 秒内退出，已强制结束，仓库可能残留锁，请执行 Unlock");
+            if (forceKilled) stderr.Enqueue(OperatingSystem.IsWindows()
+                ? "RestDeck: 已强制结束 restic，仓库可能残留锁，请检查并在需要时执行 Unlock"
+                : "RestDeck: restic 未在 30 秒内退出，已强制结束，仓库可能残留锁，请执行 Unlock");
             err = string.Join('\n', stderr);
         }
         return new ResticResult(proc.ExitCode, stdout?.ToString() ?? "", err);

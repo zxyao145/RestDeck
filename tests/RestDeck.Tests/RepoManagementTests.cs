@@ -5,10 +5,10 @@ namespace RestDeck.Tests;
 
 public class RepoManagementTests
 {
-    static readonly RepoConfig R1 = new("r1", "Local", "/tmp/r1", "pw");
+    static readonly RepoConfig R1 = new("r1", "Local", FixtureHostPath.FromRoot("/tmp/r1"), "pw");
     const string Version2 = """{"version":2}""";
 
-    static PlanConfig Plan(string name, string repo) => new("p-id", name, [repo], ["/etc"], [], "0 3 * * *", new Retention(1, 1, 1, 1), []);
+    static PlanConfig Plan(string name, string repo) => new("p-id", name, [repo], [FixtureHostPath.FromRoot("/etc")], [], "0 3 * * *", new Retention(1, 1, 1, 1), []);
 
     static (AppStore Store, FakeResticRunner Runner, MemoryConfigStore Config) Create(params PlanConfig[] plans)
     {
@@ -20,12 +20,12 @@ public class RepoManagementTests
     static IEnumerable<string?> Toasts(AppStore s) => s.Toasts.Peek().Select(t => t.Title);
 
     /// <summary>Opens the editor on a new Local repo with a complete draft.</summary>
-    static void Fill(AppStore s, RepoEditorMode mode, string name = "usb", string uri = "/Volumes/usb/restic", string pw = "secret-pw")
+    static void Fill(AppStore s, RepoEditorMode mode, string name = "usb", string? uri = null, string pw = "secret-pw")
     {
         s.OpenRepoEditor();
         s.SetRepoType("Local");
         s.SetRepoMode(mode);
-        s.EditRepo(d => d with { Name = name, Uri = uri, Password = pw });
+        s.EditRepo(d => d with { Name = name, Uri = uri ?? FixtureHostPath.FromRoot("/Volumes/usb/restic"), Password = pw });
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public class RepoManagementTests
         await s.SaveRepo();
         Assert.Equal("请填写仓库地址", s.RepoEditor.Value!.Message);
 
-        s.EditRepo(d => d with { Uri = "/x", Password = "" });
+        s.EditRepo(d => d with { Uri = FixtureHostPath.FromRoot("/x"), Password = "" });
         await s.SaveRepo();
         Assert.Equal("请填写仓库密码", s.RepoEditor.Value!.Message);
 
@@ -149,7 +149,7 @@ public class RepoManagementTests
     {
         var (s, runner, config) = Create();
         runner.Respond = _ => new FakeReply(12);
-        Fill(s, RepoEditorMode.Connect, name: " usb ", uri: " /Volumes/usb/restic ");
+        Fill(s, RepoEditorMode.Connect, name: " usb ", uri: " " + FixtureHostPath.FromRoot("/Volumes/usb/restic") + " ");
         await s.SaveRepo();
 
         Assert.Equal("密码错误", s.RepoEditor.Value!.Message);
@@ -160,7 +160,7 @@ public class RepoManagementTests
         await s.SaveRepo();
 
         Assert.Null(s.RepoEditor.Value);
-        Assert.Equal(new RepoConfig("usb", "Local", "/Volumes/usb/restic", "secret-pw"), config.Config.Repos[^1]);
+        Assert.Equal(new RepoConfig("usb", "Local", FixtureHostPath.FromRoot("/Volumes/usb/restic"), "secret-pw"), config.Config.Repos[^1]);
         Assert.Contains("仓库 usb 已添加", Toasts(s));
         Assert.DoesNotContain(Toasts(s), t => t!.Contains("secret-pw"));
         Assert.Contains(s.Repos.Value, r => r.Id == "usb");
@@ -215,14 +215,14 @@ public class RepoManagementTests
         runner.Respond = _ => new FakeReply(0, Version2);
         s.OpenRepoEditor("r1");
         var d = s.RepoEditor.Value!;
-        Assert.Equal((RepoEditorMode.Edit, "r1", "Local", "/tmp/r1", "pw"), (d.Mode, d.Name, d.Type, d.Uri, d.Password));
+        Assert.Equal((RepoEditorMode.Edit, "r1", "Local", FixtureHostPath.FromRoot("/tmp/r1"), "pw"), (d.Mode, d.Name, d.Type, d.Uri, d.Password));
 
         s.EditRepo(x => x with { Password = "new-pw" });
         await s.SaveRepo();
 
         Assert.Null(s.RepoEditor.Value);
         var saved = Assert.Single(config.Config.Repos);
-        Assert.Equal(new RepoConfig("r1", "Local", "/tmp/r1", "new-pw"), saved);
+        Assert.Equal(new RepoConfig("r1", "Local", FixtureHostPath.FromRoot("/tmp/r1"), "new-pw"), saved);
         Assert.Contains("仓库 r1 已更新", Toasts(s));
         // one verify call, plus exactly one refresh (cat config --no-lock, snapshots, stats, list locks)
         Assert.Equal(1, runner.Calls.Count(c => Sub(c.Call).StartsWith("snapshots")));
@@ -235,7 +235,7 @@ public class RepoManagementTests
         var (s, runner, _) = Create();
         runner.Respond = _ => new FakeReply(0, Version2);
         s.OpenRepoEditor("r1");
-        s.EditRepo(x => x with { Uri = "/tmp/elsewhere" });
+        s.EditRepo(x => x with { Uri = FixtureHostPath.FromRoot("/tmp/elsewhere") });
         await s.SaveRepo();
         Assert.Equal(1, runner.Calls.Count(c => Sub(c.Call).StartsWith("snapshots")));
     }
@@ -376,7 +376,7 @@ public class RepoManagementTests
     {
         var (s, runner, config) = Create();
         runner.Hold = false;
-        var gate = runner.HoldUri("/Volumes/usb/restic");
+        var gate = runner.HoldUri(FixtureHostPath.FromRoot("/Volumes/usb/restic"));
         runner.Respond = _ => new FakeReply(0, Version2);
         Fill(s, RepoEditorMode.Connect);
 
@@ -388,7 +388,7 @@ public class RepoManagementTests
         Assert.Null(s.RepoEditor.Value);
 
         Fill(s, RepoEditorMode.Connect);
-        var gate2 = runner.HoldUri("/Volumes/usb/restic");
+        var gate2 = runner.HoldUri(FixtureHostPath.FromRoot("/Volumes/usb/restic"));
         var save = s.SaveRepo();
         s.RepoEditor.Value = null;
         gate2.Release();
@@ -512,13 +512,14 @@ public class RepoManagementTests
     [InlineData("./backups", false)]
     [InlineData("~backups", false)]
     [InlineData("/Volumes/usb/restic", true)]
+    [InlineData("C:relative", false)]
     [InlineData("~/restic", true)]
     [InlineData("~", true)]
     public async Task Local_repo_path_must_be_absolute_or_under_home(string uri, bool ok)
     {
         var (s, runner, _) = Create();
         runner.Respond = _ => new FakeReply(0, Version2);
-        Fill(s, RepoEditorMode.Connect, uri: uri);
+        Fill(s, RepoEditorMode.Connect, uri: uri.StartsWith('/') ? FixtureHostPath.FromRoot(uri) : uri);
 
         await s.TestRepoConnection();
 
@@ -601,13 +602,13 @@ public class RepoManagementTests
     {
         var (s, runner, config) = Create();
         s.OpenRepoCopy("r1");
-        s.EditRepo(d => d with { Uri = "/tmp/r1-second" });
+        s.EditRepo(d => d with { Uri = FixtureHostPath.FromRoot("/tmp/r1-second") });
 
         await s.SaveRepo();
 
-        Assert.Contains(runner.Calls, c => c.Call.Args.Contains("init") && c.Repo.Uri == "/tmp/r1-second");
+        Assert.Contains(runner.Calls, c => c.Call.Args.Contains("init") && c.Repo.Uri == FixtureHostPath.FromRoot("/tmp/r1-second"));
         Assert.Null(s.RepoEditor.Value);
-        Assert.Equal([("r1", "/tmp/r1"), ("r1-copy", "/tmp/r1-second")], config.Config.Repos.Select(r => (r.Id, r.Uri)));
+        Assert.Equal([("r1", FixtureHostPath.FromRoot("/tmp/r1")), ("r1-copy", FixtureHostPath.FromRoot("/tmp/r1-second"))], config.Config.Repos.Select(r => (r.Id, r.Uri)));
         Assert.Equal("pw", config.Config.Repos[1].Password);
     }
 

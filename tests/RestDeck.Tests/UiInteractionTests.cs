@@ -21,7 +21,16 @@ public sealed class UiInteractionTests : IDisposable
     readonly SoftwareRenderBackend _renderer = new();
     readonly ManualUIClock _clock = new();
     readonly IDisposable _session;
-    readonly AppStore _store = new(new MemoryConfigStore(MockData.Config(), MockData.Tasks()), new DemoResticRunner());
+    readonly AppStore _store = new(new MemoryConfigStore(UiConfig(), MockData.Tasks()), new DemoResticRunner());
+
+    static AppConfig UiConfig()
+    {
+        var demo = MockData.Config();
+        return demo with
+        {
+            Plans = demo.Plans.Select(plan => plan with { Paths = plan.Paths.Select(FixtureHostPath.FromRoot).ToArray() }).ToArray(),
+        };
+    }
 
     public UiInteractionTests()
     {

@@ -104,20 +104,21 @@ public sealed class EndToEndTests : IAsyncLifetime
             return Assert.Single(s.Snapshots.Value);
         });
         Assert.Contains($"restdeck-plan={planId}", snap.Tags);
-        Assert.Equal([src], snap.Paths);
+        Assert.Equal(src, Path.GetFullPath(Assert.Single(snap.Paths)));
 
+        string snapshotDir = await ResticSnapshotFixture.DirectoryPath(_runner, Local with { Uri = repoDir }, snap.Id, Path.GetFileName(src));
         await _ui.Run(() =>
         {
             s.OpenExplorer(snap.Id);
-            s.NavigateExplorer(src);
+            s.NavigateExplorer(snapshotDir);
         });
-        var listing = await Eventually(() => _ui.Run(() => s.ExplorerListing(src)), l => !l.Loading);
+        var listing = await Eventually(() => _ui.Run(() => s.ExplorerListing(snapshotDir)), l => !l.Loading);
         Assert.Null(listing.Error);
         Assert.Equal(["a.txt"], listing.Items.Select(i => i.Name));
 
         await _ui.Run(() =>
         {
-            s.OpenRestore(snap.Id, src);
+            s.OpenRestoreFromExplorer();
             s.EditRestore(d => d with { Target = outDir });
             s.ExecuteRestore();
         });
@@ -128,7 +129,7 @@ public sealed class EndToEndTests : IAsyncLifetime
             Assert.True(run.Status == JobStatus.Success, run.Logs);
             Assert.Equal("restore", run.Type);
         });
-        Assert.Equal("hello 你好", File.ReadAllText(Path.Join(outDir, src, "a.txt")));
+        Assert.Equal("hello 你好", File.ReadAllText(Path.Combine(ResticSnapshotFixture.RestoredDirectory(outDir, snapshotDir), "a.txt")));
 
         // A fresh config store and app store see what the first one saved.
         await _runner.Settle();
@@ -214,17 +215,19 @@ public sealed class EndToEndTests : IAsyncLifetime
         await RunPlanToEnd(s, "plan-docs");
         await (await _ui.Run(() => s.RefreshRepoAsync(Local.Id))).WaitAsync(Timeout);
 
+        string id = await _ui.Run(() => Assert.Single(s.Snapshots.Value).Id);
+        string snapshotDir = await ResticSnapshotFixture.DirectoryPath(_runner, Local with { Uri = repoDir }, id, Path.GetFileName(src));
         await _ui.Run(() =>
         {
-            s.OpenExplorer(Assert.Single(s.Snapshots.Value).Id);
-            s.NavigateExplorer(src);
+            s.OpenExplorer(id);
+            s.NavigateExplorer(snapshotDir);
         });
-        var listing = await Eventually(() => _ui.Run(() => s.ExplorerListing(src)), l => !l.Loading);
+        var listing = await Eventually(() => _ui.Run(() => s.ExplorerListing(snapshotDir)), l => !l.Loading);
         Assert.Null(listing.Error);
 
         await _ui.Run(() =>
         {
-            s.SetExplorerDirSelection([Path.Combine(src, "photo[1].jpg"), Path.Combine(src, "Invoice, Jan.pdf")]);
+            s.SetExplorerDirSelection([ResticCli.ChildPath(snapshotDir, "photo[1].jpg"), ResticCli.ChildPath(snapshotDir, "Invoice, Jan.pdf")]);
             s.OpenRestoreFromExplorer();
             s.EditRestore(d => d with { Target = outDir });
             s.ExecuteRestore();
@@ -237,9 +240,10 @@ public sealed class EndToEndTests : IAsyncLifetime
             Assert.True(run.Status == JobStatus.Success, run.Logs);
             Assert.Equal("restore", run.Type);
         });
+        string restoredDir = ResticSnapshotFixture.RestoredDirectory(outDir, snapshotDir);
         Assert.Equal(["Invoice, Jan.pdf", "photo[1].jpg"],
-            Directory.GetFiles(Path.Join(outDir, src)).Select(Path.GetFileName).Order(StringComparer.Ordinal));
-        Assert.Equal("photo[1].jpg", File.ReadAllText(Path.Join(outDir, src, "photo[1].jpg")));
+            Directory.GetFiles(restoredDir).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal("photo[1].jpg", File.ReadAllText(Path.Combine(restoredDir, "photo[1].jpg")));
         Assert.Null(_ui.Error);
     }
 

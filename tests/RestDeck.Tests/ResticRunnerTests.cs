@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using RestDeck.Services;
@@ -36,9 +37,10 @@ public class ResticRunnerTests : IDisposable
     [Fact]
     public void Locator_order()
     {
-        string cfg = Path.Combine(_tmp, "cfg", "restic");
-        string p = Path.Combine(_tmp, "p", "restic");
-        string fb = Path.Combine(_tmp, "fb", "restic");
+        string name = OperatingSystem.IsWindows() ? "restic.exe" : "restic";
+        string cfg = Path.Combine(_tmp, "cfg", name);
+        string p = Path.Combine(_tmp, "p", name);
+        string fb = Path.Combine(_tmp, "fb", name);
         Touch(cfg); Touch(p); Touch(fb);
         string pathEnv = "/nonexistent-dir" + Path.PathSeparator + Path.GetDirectoryName(p);
         var fallbacks = new[] { fb };
@@ -159,14 +161,15 @@ public class ResticRunnerTests : IDisposable
         Assert.Equal(1, doc.RootElement.GetArrayLength());
         string id = doc.RootElement[0].GetProperty("id").GetString()!;
 
-        var ls = await runner.RunAsync(ResticCli.Call(repoArgs, "ls", "--json", "--no-lock", id, src), repo);
-        Assert.Equal(0, ls.ExitCode);
-        Assert.Contains("a.txt", ls.Stdout);
+        string snapshotDir = await ResticSnapshotFixture.DirectoryPath(runner, repo, id, Path.GetFileName(src));
+        var ls = await runner.RunAsync(ResticCli.Call(repoArgs, "ls", "--json", "--no-lock", id, snapshotDir), repo);
+        Assert.True(ls.ExitCode == 0, ls.Stderr);
+        Assert.Contains("\"name\":\"a.txt\"", ls.Stdout);
 
         string outDir = Path.Combine(_tmp, "out");
         var rs = await runner.RunAsync(ResticCli.Call(repoArgs, "restore", id, "--target", outDir), repo);
         Assert.Equal(0, rs.ExitCode);
-        Assert.Equal("hello", File.ReadAllText(outDir + src + "/a.txt"));
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(ResticSnapshotFixture.RestoredDirectory(outDir, snapshotDir), "a.txt")));
     }
 
     [RequiresResticFact]
@@ -190,25 +193,85 @@ public class ResticRunnerTests : IDisposable
     }
 
     [RequiresResticFact]
-    public async Task Cancel_sends_sigint_and_leaves_no_lock()
+    public async Task Cancel_terminates_restic_and_reports_platform_specific_lock_guarantees()
     {
         var runner = Runner();
         var repo = Repo("repo", "pw");
         var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
         Assert.Equal(0, (await runner.RunAsync(ResticCli.Call(repoArgs, "init"), repo)).ExitCode);
 
-        string src = Path.Combine(_tmp, "big");
+        string src = Path.Combine(_tmp, "data");
         Directory.CreateDirectory(src);
         var buf = new byte[1 << 20];
-        using (var fs = File.Create(Path.Combine(src, "big.bin")))
-            for (int i = 0; i < 300; i++) { RandomNumberGenerator.Fill(buf); fs.Write(buf); }
+        using (var fs = File.Create(Path.Combine(src, "data.bin")))
+            for (int i = 0; i < 8; i++) { RandomNumberGenerator.Fill(buf); fs.Write(buf); }
 
+        // A fast backup can emit only a terminal summary. Throttle the disposable upload and
+        // observe its live repository lock so the test actually interrupts an active backup.
+        string lockDir = Path.Combine(repo.Uri, "locks");
         using var cts = new CancellationTokenSource();
-        var r = await runner.RunAsync(ResticCli.Call(repoArgs, "backup", "--json", src), repo, _ => cts.Cancel(), cancel: cts.Token);
-        Assert.Equal(ResticExit.Interrupted, r.ExitCode);
+        var backup = runner.RunAsync(ResticCli.Call(repoArgs, "--limit-upload", "1024", "backup", "--json", src), repo, cancel: cts.Token);
+        bool sawLock = false;
+        try
+        {
+            var started = Stopwatch.StartNew();
+            while (!backup.IsCompleted && started.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                if (Directory.Exists(lockDir) && Directory.EnumerateFiles(lockDir)
+                    .Any(file => Path.GetFileName(file) is { Length: 64 } name && name.All(Uri.IsHexDigit)))
+                {
+                    sawLock = true;
+                    break;
+                }
+                await Task.Delay(20);
+            }
+        }
+        finally { cts.Cancel(); }
+
+        var r = await backup.WaitAsync(TimeSpan.FromSeconds(35));
+        Assert.True(sawLock, $"Did not observe an active backup lock before cancellation (exit {r.ExitCode}): {r.Stderr}");
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.NotEqual(0, r.ExitCode);
+            Assert.Contains("已强制结束 restic", r.Stderr);
+            Assert.Contains("仓库可能残留锁", r.Stderr);
+        }
+        else
+        {
+            Assert.Equal(ResticExit.Interrupted, r.ExitCode);
+            Assert.DoesNotContain("已强制结束", r.Stderr);
+        }
 
         var locks = await runner.RunAsync(ResticCli.Call(repoArgs, "list", "locks", "--no-lock"), repo);
         Assert.Equal(0, locks.ExitCode);
-        Assert.Equal("", locks.Stdout.Trim());
+        // A genuine SIGINT must clean up the operation's lock. A Windows hard kill cannot promise that.
+        if (!OperatingSystem.IsWindows()) Assert.Equal("", locks.Stdout.Trim());
     }
+}
+
+internal static class ResticSnapshotFixture
+{
+    // The snapshot root is independent of the native source path (restic may map C:\\... to /C/…).
+    public static async Task<string> DirectoryPath(IResticRunner runner, RepoConfig repo, string id, string leaf)
+    {
+        var args = ResticCli.RepoArgs(repo, ResticCli.Home);
+        var result = await runner.RunAsync(ResticCli.Call(args, "ls", "--json", "--no-lock", id), repo);
+        Assert.True(result.ExitCode == 0, result.Stderr);
+
+        List<string> matches = [];
+        foreach (string line in result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            using var json = JsonDocument.Parse(line);
+            var node = json.RootElement;
+            if (node.TryGetProperty("type", out var type) && type.GetString() == "dir"
+                && node.GetProperty("name").GetString() == leaf)
+                matches.Add(node.GetProperty("path").GetString()!);
+        }
+        string path = Assert.Single(matches);
+        Assert.StartsWith("/", path);
+        return path;
+    }
+
+    public static string RestoredDirectory(string target, string snapshotDirectory) =>
+        Path.Combine(target, snapshotDirectory.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
 }

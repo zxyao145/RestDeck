@@ -124,7 +124,7 @@ public class AppStoreFoundationTests
         Assert.Equal(".DS_Store", s.GlobalExcludesDraft.Value); // kept, so the user can retry
 
         s.OpenPlanEditor();
-        s.EditPlan(d => d with { Name = "photos", Paths = "/Users/me/Pictures" });
+        s.EditPlan(d => d with { Name = "photos", Paths = FixtureHostPath.FromRoot("/Users/me/Pictures") });
         s.SavePlan();
         Assert.Equal("photos", s.PlanEditor.Value?.Name); // the dialog stays open
 
@@ -150,7 +150,7 @@ public class AppStoreFoundationTests
         runner.Respond = _ => new FakeReply(Stdout: """{"version":2}""");
         s.OpenRepoEditor();
         s.SetRepoType("Local");
-        s.EditRepo(d => d with { Name = "usb", Uri = "/Volumes/usb/restic", Password = "pw" });
+        s.EditRepo(d => d with { Name = "usb", Uri = FixtureHostPath.FromRoot("/Volumes/usb/restic"), Password = "pw" });
 
         await s.SaveRepo();
 
@@ -201,19 +201,19 @@ public class AppStoreFoundationTests
         s.Start();
 
         s.OpenPlanEditor();
-        s.EditPlan(d => d with { Name = "etc", Repos = ["r1"], Paths = "/etc" });
+        s.EditPlan(d => d with { Name = "etc", Repos = ["r1"], Paths = FixtureHostPath.FromRoot("/etc") });
         s.SavePlan();
         var saved = config.Config.Plans[^1];
         Assert.Equal(($"plan-{at.ToUnixTimeMilliseconds()}", "etc"), (saved.Id, saved.Name));
         Assert.Equal(["r1"], saved.Repos);
-        Assert.Equal(["/etc"], saved.Paths);
+        Assert.Equal([FixtureHostPath.FromRoot("/etc")], saved.Paths);
 
         runner.Respond = _ => new FakeReply(Stdout: "{\"version\":2}");
         s.OpenRepoEditor();
         s.SetRepoType("Local");
-        s.EditRepo(d => d with { Name = "usb", Uri = "/Volumes/usb/restic", Password = "pw2" });
+        s.EditRepo(d => d with { Name = "usb", Uri = FixtureHostPath.FromRoot("/Volumes/usb/restic"), Password = "pw2" });
         await s.SaveRepo();
-        Assert.Equal(new RepoConfig("usb", "Local", "/Volumes/usb/restic", "pw2"), config.Config.Repos[^1]);
+        Assert.Equal(new RepoConfig("usb", "Local", FixtureHostPath.FromRoot("/Volumes/usb/restic"), "pw2"), config.Config.Repos[^1]);
 
         // A later config change rebuilds the lists from config; nothing saved above is lost.
         s.EditGlobalExcludes("*.iso");

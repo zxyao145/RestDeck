@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using RestDeck.Models;
 
@@ -57,20 +58,37 @@ public static class ResticCli
 
     public static string Home { get; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    public static string ExpandHome(string path, string home) =>
-        path == "~" ? home : path.StartsWith("~/", StringComparison.Ordinal) ? home + path[1..] : path;
+    public static string ExpandHome(string path, string home)
+    {
+        if (path == "~") return home;
+        if (!path.StartsWith("~/", StringComparison.Ordinal)) return path;
+
+        // Keep native Windows host paths consistent; a slash-rooted home (e.g. in a POSIX preview) stays POSIX.
+        return OperatingSystem.IsWindows() && Path.IsPathFullyQualified(home)
+            ? Path.Join(home, path[2..].Replace('/', Path.DirectorySeparatorChar))
+            : home + path[1..];
+    }
 
     /// <summary>
     /// The pattern that matches <paramref name="path"/> and nothing else: restic 0.20 matches --include/--exclude
-    /// patterns segment by segment with Go's filepath.Match, where <c>* ? [ ]</c> are wildcards and <c>\</c> escapes.
+    /// patterns segment by segment with Go's filepath.Match. Backslash escapes on Unix, but on Windows
+    /// it is a path separator, so use single-character classes for glob metacharacters there.
     /// </summary>
     public static string LiteralPattern(string path)
     {
         var sb = new System.Text.StringBuilder(path.Length);
         foreach (char c in path)
         {
-            if (c is '*' or '?' or '[' or ']' or '\\') sb.Append('\\');
-            sb.Append(c);
+            if (OperatingSystem.IsWindows())
+            {
+                if (c is '*' or '?' or '[') sb.Append('[').Append(c).Append(']');
+                else sb.Append(c); // ']' is literal outside a character class.
+            }
+            else
+            {
+                if (c is '*' or '?' or '[' or ']' or '\\') sb.Append('\\');
+                sb.Append(c);
+            }
         }
         return sb.ToString();
     }
@@ -81,7 +99,8 @@ public static class ResticCli
         : rule.StartsWith("!~/", StringComparison.Ordinal) ? "!" + home + rule[2..]
         : rule;
 
-    public static bool IsUsablePath(string path) => path.StartsWith('/') || path == "~" || path.StartsWith("~/", StringComparison.Ordinal);
+    public static bool IsUsablePath(string path) =>
+        Path.IsPathFullyQualified(path) || path == "~" || path.StartsWith("~/", StringComparison.Ordinal);
 
     public static IReadOnlyList<string> RepoArgs(RepoConfig repo, string home)
     {

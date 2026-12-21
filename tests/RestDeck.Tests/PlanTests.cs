@@ -13,7 +13,7 @@ public class PlanTests
 
     static PlanConfig Plan(string id, string name, string repo = "r1", string[]? paths = null, string[]? excludes = null, Retention? keep = null,
         string[]? repos = null) =>
-        new(id, name, repos ?? [repo], paths ?? ["/src"], excludes ?? [], "0 2 * * *", keep ?? new Retention(5, 0, 0, 0), []);
+        new(id, name, repos ?? [repo], paths ?? [FixtureHostPath.FromRoot("/src")], excludes ?? [], "0 2 * * *", keep ?? new Retention(5, 0, 0, 0), []);
 
     static (AppStore Store, FakeResticRunner Runner, MemoryConfigStore Config) Create(
         IReadOnlyList<RepoConfig> repos, IReadOnlyList<PlanConfig> plans, IReadOnlyList<string>? globals = null,
@@ -70,14 +70,14 @@ public class PlanTests
             return s.PlanEditor.Value?.Error;
         }
 
-        Assert.Equal("请填写计划名称", Save(d => d with { Name = "  ", Paths = "/a" }));
+        Assert.Equal("请填写计划名称", Save(d => d with { Name = "  ", Paths = FixtureHostPath.FromRoot("/a") }));
         Assert.Equal("计划名称已存在", Save(d => d with { Name = " docs " }));
         Assert.Equal("请选择目标仓库", Save(d => d with { Name = "etc", Repos = ["gone"] }));
         Assert.Equal("请至少填写一个源路径", Save(d => d with { Repos = ["r1"], Paths = " \n " }));
-        Assert.Equal("源路径必须是绝对路径或以 ~/ 开头：docs", Save(d => d with { Paths = "/etc\ndocs" }));
+        Assert.Equal("源路径必须是绝对路径或以 ~/ 开头：docs", Save(d => d with { Paths = $"{FixtureHostPath.FromRoot("/etc")}\ndocs" }));
         Assert.Single(config.Config.Plans); // nothing was saved
 
-        s.EditPlan(d => d with { Paths = "/etc\n~/notes" });
+        s.EditPlan(d => d with { Paths = $"{FixtureHostPath.FromRoot("/etc")}\n~/notes" });
         Assert.Null(s.PlanEditor.Value!.Error); // an edit clears the stale message
 
         Assert.Null(Save(d => d with { Cron = "not a cron" })); // an invalid cron still saves
@@ -85,7 +85,7 @@ public class PlanTests
         var saved = config.Config.Plans[^1];
         Assert.Equal(("etc", "not a cron"), (saved.Name, saved.Cron));
         Assert.Equal(["r1"], saved.Repos);
-        Assert.Equal(["/etc", "~/notes"], saved.Paths);
+        Assert.Equal([FixtureHostPath.FromRoot("/etc"), "~/notes"], saved.Paths);
 
         s.OpenPlanEditor("p1"); // a plan keeps its own name when edited
         s.EditPlan(d => d with { Name = "DOCS" });
@@ -102,7 +102,7 @@ public class PlanTests
     {
         var (s, _, config) = Create([R1], []);
         s.OpenPlanEditor();
-        s.EditPlan(d => d with { Name = "docs", Paths = "/docs", Tags = tags });
+        s.EditPlan(d => d with { Name = "docs", Paths = FixtureHostPath.FromRoot("/docs"), Tags = tags });
         s.SavePlan();
         Assert.Equal("标签不能以 restdeck-plan= 开头（该前缀保留给 RestDeck）", s.PlanEditor.Value!.Error);
         Assert.Empty(config.Config.Plans);
@@ -136,13 +136,13 @@ public class PlanTests
         var (s, _, config) = Create([R1], []);
         s.OpenPlanEditor();
         string id = s.PlanEditor.Value!.Id;
-        s.EditPlan(d => d with { Name = " photos ", Paths = "~/Pictures\n/Volumes/x", Excludes = "*.tmp", Tags = "a, b", KeepLast = 3 });
+        s.EditPlan(d => d with { Name = " photos ", Paths = $"~/Pictures\n{FixtureHostPath.FromRoot("/Volumes/x")}", Excludes = "*.tmp", Tags = "a, b", KeepLast = 3 });
         s.SavePlan();
 
         var saved = Assert.Single(config.Config.Plans);
         Assert.Equal((id, "photos", "0 2 * * *", new Retention(3, 7, 4, 12)), (saved.Id, saved.Name, saved.Cron, saved.Retention));
         Assert.Equal(["r1"], saved.Repos);
-        Assert.Equal(["~/Pictures", "/Volumes/x"], saved.Paths);
+        Assert.Equal(["~/Pictures", FixtureHostPath.FromRoot("/Volumes/x")], saved.Paths);
         Assert.Equal(["*.tmp"], saved.Excludes);
         Assert.Equal(["a", "b"], saved.Tags);
         Assert.Equal([id], s.Plans.Value.Select(p => p.Id));
@@ -150,7 +150,7 @@ public class PlanTests
 
         s.OpenPlanEditor(id);
         var edit = s.PlanEditor.Value!;
-        Assert.Equal((id, false, "photos", "~/Pictures\n/Volumes/x", "a, b"), (edit.Id, edit.IsNew, edit.Name, edit.Paths, edit.Tags));
+        Assert.Equal((id, false, "photos", $"~/Pictures\n{FixtureHostPath.FromRoot("/Volumes/x")}", "a, b"), (edit.Id, edit.IsNew, edit.Name, edit.Paths, edit.Tags));
         s.PlanEditor.Value = null;
 
         s.DeletePlan(id);
@@ -192,7 +192,7 @@ public class PlanTests
     [Fact]
     public async Task Run_plan_backs_up_then_forgets_with_plan_tag()
     {
-        var (s, runner, _) = Create([R1], [Plan("p1", "docs", paths: ["~/Docs", "/etc"], keep: new Retention(5, 7, 0, 0))]);
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs", paths: ["~/Docs", FixtureHostPath.FromRoot("/etc")], keep: new Retention(5, 7, 0, 0))]);
         runner.Respond = c => c.Args.Contains("backup") ? new FakeReply(Lines: [SummaryLine]) : new FakeReply(Stdout: "removed 1 snapshot\n");
 
         Assert.True(s.RunPlan("p1"));
@@ -201,7 +201,7 @@ public class PlanTests
         var calls = JobCalls(runner);
         Assert.Equal(2, calls.Count);
         var backup = calls[0];
-        Assert.Equal(["-r", "/tmp/r1", "backup", Path.Combine(ResticCli.Home, "Docs"), "/etc"], backup.Args.Take(5));
+        Assert.Equal(["-r", "/tmp/r1", "backup", Path.Combine(ResticCli.Home, "Docs"), FixtureHostPath.FromRoot("/etc")], backup.Args.Take(5));
         Assert.DoesNotContain("~/Docs", backup.Args);
         Assert.Equal("restdeck-plan=p1", After(backup, "--tag"));
         Assert.Equal(Host, After(backup, "--host"));
@@ -603,7 +603,7 @@ public class PlanTests
     {
         var (s, _, config) = Create([R1, R2], []);
         s.OpenPlanEditor();
-        s.EditPlan(d => d with { Name = "docs", Paths = "/a", Repos = [] });
+        s.EditPlan(d => d with { Name = "docs", Paths = FixtureHostPath.FromRoot("/a"), Repos = [] });
         s.SavePlan();
         Assert.Equal("请选择目标仓库", s.PlanEditor.Value!.Error);
 
@@ -712,7 +712,7 @@ public class PlanTests
         s.OpenPlanEditor();
         s.EditPlan(d => d with
         {
-            Name = "my docs", Repos = ["r2"], Paths = "~/Documents/我的 文件\n/etc", Excludes = "*.log\n!keep.log", Tags = "docs, mac",
+            Name = "my docs", Repos = ["r2"], Paths = $"~/Documents/我的 文件\n{FixtureHostPath.FromRoot("/etc")}", Excludes = "*.log\n!keep.log", Tags = "docs, mac",
             KeepLast = 3, KeepDaily = 0,
         });
         string preview = s.PlanPreview(s.PlanEditor.Value!);
@@ -864,7 +864,7 @@ public class PlanTests
 
         s.OpenPlanEditor();
         Assert.Equal($"plan-{ms + 1}", s.PlanEditor.Value!.Id);
-        s.EditPlan(d => d with { Name = "b", Paths = "/b" });
+        s.EditPlan(d => d with { Name = "b", Paths = FixtureHostPath.FromRoot("/b") });
         s.SavePlan();
 
         s.OpenPlanEditor();
