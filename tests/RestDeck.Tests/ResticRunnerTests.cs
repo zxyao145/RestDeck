@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using RestDeck.Services;
@@ -199,14 +200,36 @@ public class ResticRunnerTests : IDisposable
         var repoArgs = ResticCli.RepoArgs(repo, ResticCli.Home);
         Assert.Equal(0, (await runner.RunAsync(ResticCli.Call(repoArgs, "init"), repo)).ExitCode);
 
-        string src = Path.Combine(_tmp, "big");
+        string src = Path.Combine(_tmp, "data");
         Directory.CreateDirectory(src);
         var buf = new byte[1 << 20];
-        using (var fs = File.Create(Path.Combine(src, "big.bin")))
-            for (int i = 0; i < 300; i++) { RandomNumberGenerator.Fill(buf); fs.Write(buf); }
+        using (var fs = File.Create(Path.Combine(src, "data.bin")))
+            for (int i = 0; i < 8; i++) { RandomNumberGenerator.Fill(buf); fs.Write(buf); }
 
+        // A fast backup can emit only a terminal summary. Throttle the disposable upload and
+        // observe its live repository lock so the test actually interrupts an active backup.
+        string lockDir = Path.Combine(repo.Uri, "locks");
         using var cts = new CancellationTokenSource();
-        var r = await runner.RunAsync(ResticCli.Call(repoArgs, "backup", "--json", src), repo, _ => cts.Cancel(), cancel: cts.Token);
+        var backup = runner.RunAsync(ResticCli.Call(repoArgs, "--limit-upload", "1024", "backup", "--json", src), repo, cancel: cts.Token);
+        bool sawLock = false;
+        try
+        {
+            var started = Stopwatch.StartNew();
+            while (!backup.IsCompleted && started.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                if (Directory.Exists(lockDir) && Directory.EnumerateFiles(lockDir)
+                    .Any(file => Path.GetFileName(file) is { Length: 64 } name && name.All(Uri.IsHexDigit)))
+                {
+                    sawLock = true;
+                    break;
+                }
+                await Task.Delay(20);
+            }
+        }
+        finally { cts.Cancel(); }
+
+        var r = await backup.WaitAsync(TimeSpan.FromSeconds(35));
+        Assert.True(sawLock, $"Did not observe an active backup lock before cancellation (exit {r.ExitCode}): {r.Stderr}");
         if (OperatingSystem.IsWindows())
         {
             Assert.NotEqual(0, r.ExitCode);

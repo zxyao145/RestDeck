@@ -235,7 +235,7 @@ public class RepoManagementTests
         var (s, runner, _) = Create();
         runner.Respond = _ => new FakeReply(0, Version2);
         s.OpenRepoEditor("r1");
-        s.EditRepo(x => x with { Uri = "/tmp/elsewhere" });
+        s.EditRepo(x => x with { Uri = FixtureHostPath.FromRoot("/tmp/elsewhere") });
         await s.SaveRepo();
         Assert.Equal(1, runner.Calls.Count(c => Sub(c.Call).StartsWith("snapshots")));
     }
