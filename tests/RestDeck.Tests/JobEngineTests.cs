@@ -137,6 +137,38 @@ public class JobEngineTests
         Assert.Equal((100, "100% · 6.5 MiB/s"), (banner[^1].Progress, banner[^1].Stats));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Line_RestDeck_cannot_handle_makes_a_saved_backup_a_warning_not_a_failure(bool onStderr)
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => onStderr
+            ? new FakeReply(Lines: [SummaryLine], ErrLines: [UnhandledLine])
+            : new FakeReply(Lines: [UnhandledLine, SummaryLine]);
+
+        s.EnqueueJob(Backup(), scheduled: false);
+        await s.WhenIdle();
+
+        var t = s.Tasks.Value[0];
+        Assert.True(t.Status == JobStatus.Warning, t.Logs); // restic exited 0: its snapshot is saved
+        Assert.Contains("RestDeck 未能处理 restic 的一行输出（InvalidOperationException", t.Logs);
+        Assert.Contains("snapshot 7cd18ce9 saved", t.Logs); // the lines after it are still handled
+        Assert.Equal("4.8 KiB", t.DataAdded);
+    }
+
+    [Fact]
+    public async Task Lines_RestDeck_cannot_handle_are_logged_once_per_job()
+    {
+        var (s, runner, _) = Create();
+        runner.Respond = _ => new FakeReply(Lines: [UnhandledLine, UnhandledLine, SummaryLine], ErrLines: [UnhandledLine]);
+
+        s.EnqueueJob(Backup(), scheduled: false);
+        await s.WhenIdle();
+
+        Assert.Single(s.Tasks.Value[0].Logs.Split('\n'), l => l.StartsWith("RestDeck 未能处理"));
+    }
+
     [Fact]
     public async Task Json_run_logs_a_progress_line_every_30_seconds_of_restic_time()
     {

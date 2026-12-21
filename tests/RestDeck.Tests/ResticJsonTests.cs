@@ -10,6 +10,11 @@ public class ResticJsonTests
     internal const string DryRunSummaryLine = """{"message_type":"summary","files_new":147111,"files_changed":0,"files_unmodified":0,"dirs_new":37014,"dirs_changed":0,"dirs_unmodified":0,"data_blobs":76718,"tree_blobs":36634,"data_added":6398369252,"data_added_packed":4369489736,"total_files_processed":147111,"total_bytes_processed":12369159991,"total_duration":33.366211792,"backup_start":"2026-12-20T07:10:52.449536-08:00","backup_end":"2026-12-20T07:11:25.816326-08:00","snapshot_id":"cc5d969b1d03407d53d9375dcba8e79afbc885490808ee02a5ac26fde71e7c67","dry_run":true}""";
     internal const string ErrorLine ="""{"message_type":"error","error":{"message":"/src2/secret: open src2/secret: permission denied"},"during":"archival","item":"/src2/secret"}""";
     internal const string ExitLine = """{"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}""";
+    /// <summary>
+    /// A line RestDeck's own handling throws on (ResticJson reads current_files[0] as a string), standing in for any display
+    /// bug such as the TimeSpan overflow of an absurd ETA. Should ParseLine ever accept it, pick another such line.
+    /// </summary>
+    internal const string UnhandledLine = """{"message_type":"status","percent_done":0.5,"bytes_done":5242880,"total_bytes":10485760,"current_files":[1]}""";
     internal const string SnapshotsJson = """[{"time":"2026-12-18T23:08:46.268965-08:00","tree":"288a","paths":["/Users/me/src"],"hostname":"h1","username":"me","tags":["restdeck-plan=plan-1","x"],"program_version":"restic 0.20.0","summary":{"files_new":2,"total_files_processed":2,"total_bytes_processed":12},"id":"7cd18ce9a58d","short_id":"7cd18ce9"},{"time":"2026-12-19T01:00:00-08:00","paths":["/Users/me/src"],"hostname":"h1","id":"aaaa","short_id":"aaaa1111"}]""";
     internal const string LsSrc = """
 {"time":"2026-12-18T23:08:46-08:00","paths":["/s/src"],"hostname":"h1","id":"7cd1","short_id":"7cd18ce9","message_type":"snapshot","struct_type":"snapshot"}

@@ -659,6 +659,20 @@ public class PlanTests
     }
 
     [Fact]
+    public async Task Line_RestDeck_cannot_handle_does_not_skip_the_forget()
+    {
+        // The forget follows restic's exit code, not RestDeck's handling of its output.
+        var (s, runner, _) = Create([R1], [Plan("p1", "docs")]);
+        runner.Respond = c => c.Args.Contains("backup") ? new FakeReply(Lines: [UnhandledLine, SummaryLine]) : new FakeReply();
+
+        s.RunPlan("p1");
+        await s.WhenIdle();
+
+        Assert.Equal(["backup", "forget"], JobCalls(runner).Select(c => c.Args[2]));
+        Assert.Equal(JobStatus.Warning, s.Tasks.Value[0].Status);
+    }
+
+    [Fact]
     public async Task Exclude_file_written_when_needed()
     {
         var (s, runner, config) = Create([R1],

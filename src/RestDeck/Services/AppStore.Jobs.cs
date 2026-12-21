@@ -208,6 +208,7 @@ public sealed partial class AppStore
         try
         {
             status = await StartBody(spec, run).ConfigureAwait(false);
+            if (status == JobStatus.Success && run.LineFailed) status = JobStatus.Warning; // restic succeeded; some of its output was lost
         }
         catch (OperationCanceledException) when (run.Cancel.IsCancellationRequested)
         {
@@ -302,6 +303,7 @@ internal sealed class JobRun
     long _lastProgress;
     double _nextProgressLog; // in the current call's seconds_elapsed
     volatile Task? _lastCall;
+    int _lineFailed; // 1 once a line failed; the stdout and stderr callbacks run on different threads
 
     internal JobRun(AppStore store, IResticRunner runner, string taskId, string repoId, string? planId, RepoConfig? repo, DateTimeOffset startedAt)
     {
@@ -333,12 +335,16 @@ internal sealed class JobRun
     /// <summary>The runner task of the latest restic call (null before the first); it completes once that restic process has exited.</summary>
     internal Task? LastCall => _lastCall;
 
+    /// <summary>True once RestDeck failed to handle a line of restic's output; the job then ends as a warning at best.</summary>
+    internal bool LineFailed => Volatile.Read(ref _lineFailed) != 0;
+
     /// <summary>
     /// Runs restic on the job's repo and appends <paramref name="call"/>'s display to the task's command. The task log
     /// gets restic's output line by line as it is written, so a long job shows it while it runs. With
     /// <paramref name="json"/>, stdout is restic's messages: status lines drive the banner and log a progress line every
     /// 30 s of restic time, summary/error lines go to the log and stats. Otherwise stdout is logged as is and the banner
-    /// shows indeterminate progress. Stderr is always logged. After a stop, returns exit 130 without starting restic.
+    /// shows indeterminate progress. Stderr is always logged. A line RestDeck fails to handle is skipped, never failing the
+    /// call (see <see cref="LineFailed"/>). After a stop, returns exit 130 without starting restic.
     /// </summary>
     public async Task<ResticResult> Restic(ResticCall call, bool json)
     {
@@ -352,7 +358,7 @@ internal sealed class JobRun
         });
 
         _nextProgressLog = ProgressLogInterval;
-        var running = _runner.RunAsync(call, _repo, json ? OnJsonLine : Log, line => Log(json ? Readable(line) : line), Cancel);
+        var running = _runner.RunAsync(call, _repo, Tolerant(json ? OnJsonLine : Log), Tolerant(line => Log(json ? Readable(line) : line)), Cancel);
         _lastCall = running;
         var result = await running.ConfigureAwait(false);
         if (json) PublishProgress(); // the throttle may still hold the latest status
@@ -372,6 +378,20 @@ internal sealed class JobRun
             Logs = LastLines(t.Logs.Length == 0 ? text : t.Logs + "\n" + text, FileConfigStore.MaxLogLines),
         }));
     }
+
+    /// <summary>
+    /// A line handler that cannot fail the restic call: RestDeck's own bug on one line (a display or parsing one) must not turn
+    /// a backup restic saved into a failed job. The line is skipped and the first such failure of the job is logged.
+    /// </summary>
+    Action<string> Tolerant(Action<string> handle) => line =>
+    {
+        try { handle(line); }
+        catch (Exception e)
+        {
+            if (Interlocked.Exchange(ref _lineFailed, 1) == 0)
+                Log($"RestDeck 未能处理 restic 的一行输出（{e.GetType().Name}: {e.Message}），已跳过，之后同类错误不再记录；restic 本身不受影响");
+        }
+    };
 
     public void SetStats(TaskStats stats, string dataAdded) =>
         _store.Ui(() => _store.UpdateTask(TaskId, t => t with { Stats = stats, DataAdded = dataAdded }));
