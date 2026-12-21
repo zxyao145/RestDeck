@@ -9,73 +9,124 @@
         </Button>
     </div>
 
-    <div class="flex flex-col gap-2.5">
+    @{ int globalCount = ResticCli.ExcludeRules(Store.GlobalExcludes.Value).Count; }
+    <div class="flex flex-col gap-3">
         @foreach (var p in Store.FilteredPlans())
         {
-            <Card @key="p.Id" Class="p-3.5">
-                <div class="flex flex-wrap items-start justify-between gap-3">
-                    <div class="flex min-w-0 flex-col gap-1.5">
-                        <div class="flex flex-wrap items-center gap-2">
-                            <div class="@DotClass(Store.PlanStatusInScope(p))"></div>
-                            <text class="font-mono text-[13px] font-semibold">@p.Name</text>
-                            <Badge Class="@Ui.BadgeMono" title="Cron 调度">
-                                <Icon Document="@AppIcons.Clock" Class="size-3" />
-                                <text>@p.Cron (@p.CronHuman)</text>
-                            </Badge>
-                        </div>
-
-                        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-secondary">
-                            <text class="font-mono"><span class="text-muted">源路径:</span> @string.Join(", ", p.Paths)</text>
-                            <text class="font-mono"><span class="text-muted">排除:</span> @ExcludeSummary(p.Excludes)</text>
-                        </div>
-
-                        <text class="text-xs text-secondary"><span class="text-muted">下次:</span> @p.NextRun</text>
-
-                        <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-                            <text class="mr-1 text-[11px] text-muted">保留策略:</text>
-                            <Badge Variant="BadgeVariant.Secondary" Class="@Ui.BadgeMono">@(p.Retention.Last + " last")</Badge>
-                            <Badge Variant="BadgeVariant.Secondary" Class="@Ui.BadgeMono">@(p.Retention.Daily + "d")</Badge>
-                            <Badge Variant="BadgeVariant.Secondary" Class="@Ui.BadgeMono">@(p.Retention.Weekly + "w")</Badge>
-                            <Badge Variant="BadgeVariant.Secondary" Class="@Ui.BadgeMono">@(p.Retention.Monthly + "m")</Badge>
-                            <text class="mx-1 text-border-strong">|</text>
-                            @foreach (var tag in p.Tags)
-                            {
-                                <Badge @key="tag" Class="@Ui.BadgeMono">@("#" + tag)</Badge>
-                            }
-                        </div>
+            var tags = string.Join(" ", p.Tags.Select(tag => "#" + tag));
+            var rules = ResticCli.ExcludeRules(p.Excludes);
+            var status = Store.PlanStatusInScope(p);
+            var summary = StatusStyle(status);
+            <Card @key="p.Id" Class="overflow-hidden">
+                <div class="flex items-center gap-3 px-5 pt-4">
+                    <div class="relative flex size-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950">
+                        <Icon Document="@AppIcons.FolderTinted" Class="size-6 text-blue-600 dark:text-blue-400" />
+                        <div class="@(Dot + summary.Color)" aria-label="@summary.Label"></div>
                     </div>
-
-                    <div class="flex shrink-0 items-center gap-1.5">
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.RunPlan(p.Id))">
+                    <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <Tooltip Content="@(p.Name + "  " + tags)" Class="max-w-lg wrap-anywhere" DelayMs="500">
+                            <div class="flex min-w-0 flex-1 items-center gap-3">
+                                <text class="min-w-0 truncate text-lg font-semibold">@p.Name</text>
+                                @if (p.Tags.Count > 0)
+                                {
+                                    <text class="min-w-0 flex-1 truncate text-xs text-secondary">@tags</text>
+                                }
+                            </div>
+                        </Tooltip>
+                        <Tooltip Content="@PreviewList(p.Paths)" Class="@ListTip" DelayMs="500">
+                            <text class="min-w-0 truncate font-mono text-xs text-secondary">@string.Join(", ", p.Paths)</text>
+                        </Tooltip>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-1">
+                        <Tooltip Content="执行历史">
+                            <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" aria-label="执行历史" OnClick="@(_ => Store.OpenPlanHistory(p.Id))">
+                                <Icon Document="@AppIcons.History" Class="size-4" />
+                                <text class="hidden xl:flex">执行历史</text>
+                            </Button>
+                        </Tooltip>
+                        <Tooltip Content="编辑策略 / CLI">
+                            <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" aria-label="编辑策略 / CLI" OnClick="@(_ => Store.OpenPlanEditor(p.Id))">
+                                <Icon Document="@LucideIcons.Settings" Class="size-4" />
+                                <text class="hidden xl:flex">编辑</text>
+                            </Button>
+                        </Tooltip>
+                        <Tooltip Content="删除计划">
+                            <Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Class="w-7 px-0 text-secondary hover:bg-danger-subtle hover:text-danger"
+                                    aria-label="@("删除计划 " + p.Name)" OnClick="@(_ => Store.DeletePlan(p.Id))">
+                                <Icon Document="@AppIcons.Trash2" Class="size-4" />
+                            </Button>
+                        </Tooltip>
+                        <div class="mx-2 h-4 w-px bg-border"></div>
+                        <Tooltip Content="restic backup --dry-run：统计会扫描和上传多少数据，不写入仓库，不执行保留策略">
+                            <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Class="mr-1" OnClick="@(_ => Store.DryRunPlan(p.Id))">预演</Button>
+                        </Tooltip>
+                        <Button Size="ControlSize.Small" OnClick="@(_ => Store.RunPlan(p.Id))">
                             <Icon Document="@AppIcons.Play" Class="size-3" />
                             <text>立即执行</text>
                         </Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.DryRunPlan(p.Id))"
-                            title="restic backup --dry-run：统计会扫描和上传多少数据，不写入仓库，不执行保留策略">预演执行</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenPlanHistory(p.Id))">执行历史</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.OpenPlanEditor(p.Id))">编辑策略 / CLI</Button>
-                        <Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Store.DeletePlan(p.Id))">删除</Button>
                     </div>
                 </div>
 
-                <div class="mt-3 flex flex-col border-t border-border-subtle pt-1.5">
+                <div class="flex gap-3 px-5 py-5 text-xs tabular-nums xl:gap-5">
+                    <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                        <div class="@FieldLabel">
+                            <Icon Document="@AppIcons.Clock" Class="size-3.5" />
+                            <text>执行频率</text>
+                        </div>
+                        <Tooltip Content="@p.Cron" Class="max-w-lg wrap-anywhere font-mono">
+                            <text class="min-w-0 truncate font-medium">@(status == "invalid" ? "未启用" : p.CronHuman)</text>
+                        </Tooltip>
+                    </div>
+                    <div class="flex flex-1 flex-col gap-1.5 border-l border-border-subtle pl-4 xl:pl-5">
+                        <div class="@FieldLabel">
+                            <Icon Document="@AppIcons.CalendarClock" Class="size-3.5" />
+                            <text>下次执行</text>
+                        </div>
+                        <text class="@(status == "invalid" ? "font-medium text-danger" : "font-medium")">@p.NextRun</text>
+                    </div>
+                    <div class="flex flex-[1.25] flex-col gap-1.5 border-l border-border-subtle pl-4 xl:pl-5">
+                        <div class="@FieldLabel">
+                            <Icon Document="@AppIcons.Scissors" Class="size-3.5" />
+                            <text>排除规则</text>
+                        </div>
+                        <Tooltip Content="@PreviewList(rules)" Class="@ListTip">
+                            <text class="font-medium">@ExcludeSummary(rules.Count, globalCount)</text>
+                        </Tooltip>
+                    </div>
+                    <div class="flex flex-[1.9] flex-col gap-1.5 border-l border-border-subtle pl-4 xl:flex-[1.6] xl:pl-5">
+                        <div class="@FieldLabel">
+                            <Icon Document="@AppIcons.Layers" Class="size-3.5" />
+                            <text>保留策略</text>
+                        </div>
+                        <text class="font-medium">@RetentionSummary(p.Retention)</text>
+                    </div>
+                </div>
+
+                <div class="flex flex-col bg-surface-muted">
                     @foreach (var row in Store.PlanRows(p))
                     {
+                        var badge = StatusStyle(row.Status);
                         if (row.TaskId is { } taskId)
                         {
                             <UIButton @key="row.RepoId" Class="@RowButton" OnClick="@(_ => Store.OpenTaskLogs(taskId))">
-                                <div class="@DotClass(row.Status)"></div>
-                                <text class="w-44 shrink-0 truncate font-mono text-xs font-medium">@row.RepoId</text>
-                                <text class="@StatusTextClass(row.Status)">@StatusLabel(row.Status)</text>
-                                <text class="min-w-0 truncate text-xs text-muted">@RowDetail(row)</text>
+                                <Icon Document="@AppIcons.Database" Class="size-4 shrink-0 text-secondary" />
+                                <Tooltip Content="@row.RepoId" Class="max-w-lg wrap-anywhere font-mono" DelayMs="500">
+                                    <text class="@RepoName">@row.RepoId</text>
+                                </Tooltip>
+                                <Badge Variant="@badge.Variant" ShowDot="true" Class="@Ui.BadgeSm">@badge.Label</Badge>
+                                <text class="min-w-0 flex-1 truncate text-xs text-secondary">@RowDetail(row)</text>
+                                <text class="shrink-0 text-xs font-medium">查看日志</text>
+                                <Icon Document="@LucideIcons.ChevronRight" Class="size-3.5 shrink-0 text-secondary" />
                             </UIButton>
                         }
                         else
                         {
-                            <div @key="row.RepoId" class="@RowStatic">
-                                <div class="@DotClass(row.Status)"></div>
-                                <text class="w-44 shrink-0 truncate font-mono text-xs font-medium">@row.RepoId</text>
-                                <text class="@StatusTextClass(row.Status)">@StatusLabel(row.Status)</text>
+                            <div @key="row.RepoId" class="@RowBase">
+                                <Icon Document="@AppIcons.Database" Class="size-4 shrink-0 text-secondary" />
+                                <Tooltip Content="@row.RepoId" Class="max-w-lg wrap-anywhere font-mono" DelayMs="500">
+                                    <text class="@RepoName">@row.RepoId</text>
+                                </Tooltip>
+                                <Badge Variant="@badge.Variant" ShowDot="true" Class="@Ui.BadgeSm">@badge.Label</Badge>
                             </div>
                         }
                     }
@@ -88,62 +139,48 @@
 @code {
     public AppStore Store { get; set; } = null!;
 
-    // Whole literals so the Tailwind scanner sees every class.
-    const string DotOk = "size-2 rounded-full bg-success";
-    const string DotWarning = "size-2 rounded-full bg-warning";
-    const string DotFailed = "size-2 rounded-full bg-danger";
-    const string DotNever = "size-2 rounded-full bg-muted";
+    const string ListTip = "max-w-xl whitespace-pre-wrap wrap-anywhere font-mono";
+    const string FieldLabel = "flex items-center gap-1.5 text-secondary";
+    const string RowBase = "flex w-full items-center justify-start gap-2.5 border-t border-border-subtle px-5 py-2.5 text-left";
+    const string RowButton = RowBase + " cursor-pointer outline-none transition-colors hover:bg-accent-subtle focus-visible:bg-accent-subtle focus-visible:inset-ring-2 focus-visible:inset-ring-focus-ring";
+    const string RepoName = "min-w-0 max-w-64 truncate font-mono text-xs font-medium";
+    const string Dot = "absolute -right-0.5 -bottom-0.5 size-3.5 rounded-full border-2 border-surface ";
 
-    static string DotClass(string status) => status switch
+    static (string Color, BadgeVariant Variant, string Label) StatusStyle(string status) => status switch
     {
-        "ok" => DotOk,
-        "warning" => DotWarning,
-        "failed" or "invalid" => DotFailed, // an invalid cron never runs, so it reads as a problem
-        _ => DotNever, // never run, or stopped by the user (grey, as in the task list)
+        "ok" => ("bg-success", BadgeVariant.Success, "成功"),
+        "warning" => ("bg-warning", BadgeVariant.Warning, "有警告"),
+        "failed" => ("bg-danger", BadgeVariant.Danger, "失败"),
+        "invalid" => ("bg-danger", BadgeVariant.Danger, "Cron 无效"),
+        "stopped" => ("bg-muted", BadgeVariant.Secondary, "已停止"),
+        _ => ("bg-muted", BadgeVariant.Secondary, "从未执行"),
     };
 
-    const string RowBase = "flex w-full items-center justify-start gap-3 rounded-control px-2 py-1.5 text-left";
-    const string RowButton = RowBase + " cursor-pointer outline-none transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-focus-ring";
-    const string RowStatic = RowBase;
-    const string StatusOk = "w-16 shrink-0 text-xs text-success";
-    const string StatusWarning = "w-16 shrink-0 text-xs text-warning";
-    const string StatusFailed = "w-16 shrink-0 text-xs text-danger";
-    const string StatusNever = "w-16 shrink-0 text-xs text-muted";
-
-    static string StatusTextClass(string status) => status switch
-    {
-        "ok" => StatusOk,
-        "warning" => StatusWarning,
-        "failed" => StatusFailed,
-        _ => StatusNever,
-    };
-
-    static string StatusLabel(string status) => status switch
-    {
-        "ok" => "成功",
-        "warning" => "有警告",
-        "stopped" => "已停止",
-        "failed" => "失败",
-        _ => "从未执行",
-    };
-
-    /// <summary>"6 小时前 · 新增 120 MiB"; a failed run has no size to show, so it points at its log instead.</summary>
     static string RowDetail(PlanRepoStatus row) =>
         row.Status == "failed" || row.DataAdded is "" or "-"
-            ? $"{row.LastRun} · 点击查看日志"
+            ? row.LastRun
             : $"{row.LastRun} · 新增 {row.DataAdded}";
 
-    /// <summary>The plan's own rules, shortened when long, plus a note when global rules also apply.</summary>
-    string ExcludeSummary(IReadOnlyList<string> lines)
+    static string PreviewList(IReadOnlyList<string> items) =>
+        items.Count <= 4
+            ? string.Join('\n', items)
+            : string.Join('\n', items.Take(4)) + $"\n另有 {items.Count - 4} 条，点击「编辑」查看全部";
+
+    static string ExcludeSummary(int own, int global) => (own, global) switch
     {
-        var rules = ResticCli.ExcludeRules(lines);
-        int global = ResticCli.ExcludeRules(Store.GlobalExcludes.Value).Count;
-        string own = rules.Count switch
-        {
-            0 => "无",
-            <= 4 => string.Join(", ", rules),
-            _ => string.Join(", ", rules.Take(3)) + $" 等 {rules.Count} 条",
-        };
-        return global > 0 ? $"{own} + 全局 {global} 条" : own;
+        (0, 0) => "无",
+        (0, _) => $"全局 {global} 条",
+        (_, 0) => $"计划 {own} 条",
+        _ => $"计划 {own} 条 · 全局 {global} 条",
+    };
+
+    static string RetentionSummary(Retention keep)
+    {
+        var parts = new List<string>();
+        if (keep.Last > 0) parts.Add($"最近 {keep.Last} 份");
+        if (keep.Daily > 0) parts.Add($"{keep.Daily} 天");
+        if (keep.Weekly > 0) parts.Add($"{keep.Weekly} 周");
+        if (keep.Monthly > 0) parts.Add($"{keep.Monthly} 个月");
+        return parts.Count == 0 ? "未设置" : string.Join(" · ", parts);
     }
 }

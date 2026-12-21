@@ -134,6 +134,41 @@ public sealed class UiInteractionTests : IDisposable
     }
 
     [Fact]
+    public void Long_paths_and_excludes_keep_the_plan_actions_in_place()
+    {
+        _store.SwitchView(ViewIds.Plans);
+        Frames(4);
+        Rect RunButton() => Descendants(_rootElement).OfType<TextElement>()
+            .First(e => e.TextContent == "立即执行").GetBoundingClientRect();
+        var before = RunButton();
+
+        string path = "/projects/" + new string('a', 120);
+        _store.UpdateConfig(c => c with
+        {
+            Plans = [c.Plans[0] with { Paths = [path], Excludes = [path + "/cache", path + "/tmp"] }],
+        });
+        Frames(4);
+
+        Assert.Equal(before, RunButton());
+    }
+
+    [Fact]
+    public void Plan_log_link_opens_the_failed_repo_task()
+    {
+        _store.SwitchView(ViewIds.Plans);
+        _store.SearchQuery.Value = "docker-volumes";
+        Frames(4);
+
+        // The other target has never run, so only the failed repo offers a log.
+        var log = Descendants(_rootElement).OfType<TextElement>().Single(e => e.TextContent == "查看日志");
+        var r = log.GetBoundingClientRect();
+        Click(r.X + r.Width / 2, r.Y + r.Height / 2);
+
+        Assert.Equal(ViewIds.Tasks, _store.CurrentView.Value);
+        Assert.Equal("task-100", _store.SelectedTaskId.Value);
+    }
+
+    [Fact]
     public void Backup_now_runs_a_job_to_completion()
     {
         int tasks = _store.Tasks.Value.Count;
