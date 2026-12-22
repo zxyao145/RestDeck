@@ -35,7 +35,6 @@ public sealed class TrayTests
         AwAppBuilder.Create()
             .UsePlatform(_platform)
             .UseSoftwareRenderer()
-            .UseDefaultTextEngine()
             .ConfigureHost((_, _) =>
             {
                 var desktop = (DesktopApplicationLifetime)Application.Current!.Lifetime!;

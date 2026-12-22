@@ -25,7 +25,6 @@ public static class Program
         using var instanceLock = config.TryAcquireInstanceLock();
 
         return AwAppBuilder.Create()
-            .UsePlatformDetect()
             .UseGpuRenderer(preferGpu)
             .ConfigureFonts(RegisterFonts)
             .ConfigureHost((host, ctx) =>

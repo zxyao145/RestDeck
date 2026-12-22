@@ -9,8 +9,8 @@
     <!-- NativeExitHook passes an [UnmanagedCallersOnly] function pointer to atexit. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
-    <AwAUIVersion>0.2.26</AwAUIVersion>
-    <ArcVersion>0.1.17</ArcVersion>
+    <AwAUIVersion>0.3.8</AwAUIVersion>
+    <ArcVersion>0.3.3</ArcVersion>
     <!-- Program registers the app sheet after Arc's, so the app's utilities win same-specificity ties. -->
     <AwAUITailwindRegister>false</AwAUITailwindRegister>
   </PropertyGroup>

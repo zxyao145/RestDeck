@@ -175,7 +175,7 @@ dotnet run --project tools/RestDeck.Preview -- out/preview overview repos plans 
 <details>
 <summary>AwAUI 开发注意事项</summary>
 
-- **SDK 10 需要新编译器**：AwAUI.Markup 0.2.26 的 `.awaui` 源生成器依赖 Roslyn 5.12，因此项目引用了 `Microsoft.Net.Compilers.Toolset 5.12.0`。`dotnet watch` 热重载不走这个包，可能不可用。
+- **SDK 10 需要新编译器**：AwAUI.Markup 0.3.8 的 `.awaui` 源生成器依赖 Roslyn 5.12，因此项目引用了 `Microsoft.Net.Compilers.Toolset 5.12.0`。`dotnet watch` 热重载不走这个包，可能不可用。
 - **样式表注册顺序**：多张 Tailwind 表里同名同特异性的规则，后注册的赢。项目设了 `AwAUITailwindRegister=false`，在 `RestDeckApp.Initialize` 里先注册 Arc 的表、最后注册应用的表，所以应用里的 `lg:grid-cols-3` 之类不会被 Arc 表里的基础类盖掉；反过来，若应用也用了某个 Arc 组件内部配合响应式变体使用的基础类（如 `DialogFooter` 的 `flex-col-reverse`），那个组件的 `sm:` 变体会输。
 - **Arc 语义 token**：`Styles/app.css` 只导入 Tailwind 的 theme + utilities（preflight 由 Arc 提供），并照搬 Arc 的 `@theme inline` 映射，应用里才能写 `bg-surface`、`text-secondary`、`border-border` 等类。
 - **`dark:` 跟随主题切换**：`ArcTheme.Apply(t => t.Dark(...))` 会在根上设置 `data-aw-theme` / `data-arc-theme`，`@custom-variant dark` 匹配它们，弹窗、抽屉等 portal 也能同步；侧栏的 `ThemeSwitcher` 自己切主题，再经 `OnToggle` 回写 `Store.Dark`。

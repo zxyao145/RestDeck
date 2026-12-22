@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  AWAUI_CLI_VERSION: 0.2.26
+  AWAUI_CLI_VERSION: 0.3.8
   RESTIC_VERSION: 0.20.0
   APP_ID: com.restdeck.app
 
