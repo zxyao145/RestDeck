@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.Desktop;
-using AwAUI.DevTools;
 using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.UI;
@@ -27,12 +26,9 @@ public static class Program
         return AwAppBuilder.Create()
             .UseGpuRenderer(preferGpu)
             .ConfigureFonts(RegisterFonts)
-            .ConfigureHost((host, ctx) =>
-            {
-                var panel = DevToolsPanel.Attach(host, ctx.Platform, ctx.Renderer, ctx.TextEngine);
-                if (openDevTools) panel.Open();
-                (Application.Current as RestDeckApp)?.InstallTray(ctx.Platform);
-            })
+            // Does nothing outside Debug: AwAUI switches diagnostics off there, and attaching the panel directly would throw.
+            .UseDevToolsPanel(o => o.OpenOnAttach = openDevTools)
+            .ConfigureHost((_, ctx) => (Application.Current as RestDeckApp)?.InstallTray(ctx.Platform))
             .RunApplication(instanceLock is null ? new AlreadyRunningApp() : new RestDeckApp { ConfigStore = config }, args);
     }
 
