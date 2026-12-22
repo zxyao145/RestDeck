@@ -12,8 +12,8 @@ namespace RestDeck.Tests;
 /// <summary>
 /// Quitting from the menu, the Dock or logout goes through AppKit's <c>terminate:</c>, which calls native <c>exit()</c>
 /// from the run loop: <c>OnExit</c> never runs. A child process does what the app does up to that point (store over a
-/// real config dir and real restic, the same exit hook), starts a plan's backup and calls <c>exit(0)</c> on its main
-/// thread while restic is mid-backup.
+/// real config dir and real restic, the same terminate hook), starts a plan's backup and sends <c>terminate:</c> on its
+/// main thread while restic is mid-backup.
 /// </summary>
 public sealed class QuitHookTests : IDisposable
 {
@@ -38,7 +38,7 @@ public sealed class QuitHookTests : IDisposable
     [RequiresResticFact]
     public Task Quitting_during_a_backup_stops_restic_with_sigint_and_leaves_no_lock() => QuitDuringBackup(QuitProbe.Quit);
 
-    /// <summary>Closing the window runs Shutdown from OnExit; Main then returns and the hook runs again inside exit().</summary>
+    /// <summary>Closing the window (or Quit in the tray) runs Shutdown from OnExit, then Main returns: no terminate:, no hook.</summary>
     [RequiresResticFact]
     public Task Closing_the_window_during_a_backup_runs_shutdown_once_and_exits_cleanly() => QuitDuringBackup(QuitProbe.Close);
 
@@ -107,11 +107,29 @@ static class QuitProbe
 {
     public const string Verb = "quit-probe", PlanId = "plan-quit", QuitMarker = "quit.txt", ExitLog = "exits.txt";
 
-    /// <summary><see cref="Quit"/>: exit(0) from the main thread, like terminate:. <see cref="Close"/>: OnExit's Shutdown, then return from Main.</summary>
+    /// <summary><see cref="Quit"/>: terminate: from the main thread, as Cmd+Q sends. <see cref="Close"/>: OnExit's Shutdown, then return from Main.</summary>
     public const string Quit = "quit", Close = "close";
 
-    [DllImport("libc")]
-    static extern void exit(int status);
+    const string ObjC = "/usr/lib/libobjc.A.dylib";
+
+    [DllImport(ObjC)]
+    static extern IntPtr objc_getClass(string name);
+
+    [DllImport(ObjC)]
+    static extern IntPtr sel_registerName(string name);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    static extern IntPtr Send(IntPtr receiver, IntPtr sel);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    static extern void Send(IntPtr receiver, IntPtr sel, IntPtr arg);
+
+    /// <summary>[NSApp terminate:nil]: posts NSApplicationWillTerminateNotification, then calls exit(0). Never returns.</summary>
+    static void Terminate()
+    {
+        NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit"); // else NSApplication is nil and terminate: a no-op
+        Send(Send(objc_getClass("NSApplication"), sel_registerName("sharedApplication")), sel_registerName("terminate:"), IntPtr.Zero);
+    }
 
     public static int Run(string dir, string mode)
     {
@@ -119,7 +137,7 @@ static class QuitProbe
         Reactive.CurrentThreadDispatcher = dispatcher;
         var runner = new ExitLoggingRunner(new ProcessResticRunner(() => null), Path.Combine(dir, ExitLog));
         var store = new AppStore(new FileConfigStore(Path.Combine(dir, "cfg")), runner) { UiPost = dispatcher.Post };
-        NativeExitHook.Register(store.Shutdown); // as RestDeckApp does, before the store starts any restic
+        TerminateHook.Register(store.Shutdown); // as RestDeckApp does, before the store starts any restic
         store.Start();
         if (!store.RunPlan(PlanId)) return 2;
 
@@ -131,7 +149,11 @@ static class QuitProbe
             if (store.ActiveJob.Peek() is { Stats.Length: > 0 } && Directory.EnumerateFileSystemEntries(locks).Any())
             {
                 File.WriteAllText(Path.Combine(dir, QuitMarker), mode + " during the backup\n");
-                if (mode == Quit) exit(0); // what AppKit's terminate: does; never returns
+                if (mode == Quit)
+                {
+                    Terminate(); // what Cmd+Q, Dock Quit and logout send; never returns
+                    return 4;
+                }
                 store.Shutdown(); // what OnExit does once the window closed and the run loop stopped
                 return 0;
             }

@@ -80,7 +80,7 @@ public sealed class RestDeckApp : Application
         switch (Lifetime)
         {
             case DesktopApplicationLifetime desktop:
-                if (OperatingSystem.IsMacOS()) NativeExitHook.Register(store.Shutdown); // before Start launches any restic
+                if (OperatingSystem.IsMacOS()) TerminateHook.Register(store.Shutdown); // before Start launches any restic
                 desktop.MainWindow = new Window(new WindowOptions
                 {
                     Title = "RestDeck — Restic 备份管理控制台",
@@ -111,7 +111,7 @@ public sealed class RestDeckApp : Application
     /// <summary>
     /// Quitting from the tray menu (or closing the window where there is no tray) ends here: stops a running job (SIGINT,
     /// so restic releases its lock) and records it as cancelled before the process ends. Quitting through AppKit (Dock,
-    /// logout) skips this; <see cref="NativeExitHook"/> covers it.
+    /// logout) skips this; <see cref="TerminateHook"/> covers it.
     /// </summary>
     public override void OnExit(int exitCode)
     {
@@ -121,30 +121,58 @@ public sealed class RestDeckApp : Application
 }
 
 /// <summary>
-/// Runs an action inside native <c>exit()</c>. AppKit's <c>terminate:</c> (Cmd+Q, Dock Quit, logout) calls <c>exit()</c>
-/// from the run loop, so <see cref="RestDeckApp.OnExit"/> never runs, and .NET raises no ProcessExit for a native exit.
-/// atexit handlers run last-registered first, so this one runs before the runtime's own. The action may also run after
-/// OnExit (quitting from the tray ends in <c>exit()</c> too), so it must be idempotent. macOS destroys the main thread's
-/// thread-locals before atexit handlers run: the action runs as a new managed thread, which AwAUI's dispatcher does not
-/// treat as the UI thread, so its State writes are posted to a run loop that never runs again.
+/// Runs an action when AppKit's <c>terminate:</c> (Cmd+Q, Dock Quit, logout) is about to end the process. terminate:
+/// calls native <c>exit()</c> from the run loop, so <see cref="RestDeckApp.OnExit"/> never runs and .NET raises no
+/// ProcessExit; before that it posts NSApplicationWillTerminateNotification on the main thread, while the runtime is
+/// intact and AwAUI's dispatcher sees the UI thread. Managed code cannot run inside exit() (an atexit handler): macOS has
+/// torn down the main thread's runtime state by then, and .NET 11 fails fast when that thread re-enters the runtime.
+/// Quitting from the tray stops the run loop instead (AwAUI's Exit sends stop:), so OnExit covers it; the action must
+/// still be idempotent.
 /// </summary>
-internal static class NativeExitHook
+internal static class TerminateHook
 {
+    const string ObjC = "/usr/lib/libobjc.A.dylib";
     static Action? s_action;
 
-    [DllImport("libc")]
-    static extern unsafe int atexit(delegate* unmanaged<void> callback);
+    [DllImport(ObjC)]
+    static extern IntPtr objc_getClass(string name);
+
+    [DllImport(ObjC)]
+    static extern IntPtr sel_registerName(string name);
+
+    [DllImport(ObjC)]
+    static extern IntPtr objc_allocateClassPair(IntPtr superclass, string name, nint extraBytes);
+
+    [DllImport(ObjC)]
+    static extern void objc_registerClassPair(IntPtr cls);
+
+    [DllImport(ObjC)]
+    static extern unsafe byte class_addMethod(IntPtr cls, IntPtr sel, delegate* unmanaged<IntPtr, IntPtr, IntPtr, void> imp, string types);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    static extern IntPtr Send(IntPtr receiver, IntPtr sel);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    static extern void Send(IntPtr receiver, IntPtr sel, IntPtr observer, IntPtr selector, IntPtr name, IntPtr obj);
 
     /// <summary>Call once per process; the action is held for the life of the process.</summary>
     public static unsafe void Register(Action action)
     {
-        if (s_action is not null) throw new InvalidOperationException("NativeExitHook is already registered.");
+        if (s_action is not null) throw new InvalidOperationException("TerminateHook is already registered.");
         s_action = action;
-        atexit(&OnNativeExit);
+        IntPtr appKit = NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit");
+        IntPtr name = Marshal.ReadIntPtr(NativeLibrary.GetExport(appKit, "NSApplicationWillTerminateNotification"));
+        IntPtr cls = objc_allocateClassPair(objc_getClass("NSObject"), "RestDeckTerminateObserver", 0);
+        IntPtr selector = sel_registerName("applicationWillTerminate:");
+        class_addMethod(cls, selector, &OnWillTerminate, "v@:@");
+        objc_registerClassPair(cls);
+        IntPtr observer = Send(Send(cls, sel_registerName("alloc")), sel_registerName("init")); // never released: observes until exit
+        IntPtr center = Send(objc_getClass("NSNotificationCenter"), sel_registerName("defaultCenter"));
+        Send(center, sel_registerName("addObserver:selector:name:object:"), observer, selector, name, IntPtr.Zero);
     }
 
     [UnmanagedCallersOnly]
-    static void OnNativeExit()
+    static void OnWillTerminate(IntPtr self, IntPtr cmd, IntPtr notification)
     {
         try { s_action?.Invoke(); }
         catch (Exception) { } // an exception escaping here would abort the process instead of letting it exit

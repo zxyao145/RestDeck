@@ -356,9 +356,9 @@ public class JobEngineTests
     }
 
     [Fact]
-    public async Task Shutdown_from_the_native_exit_hook_still_saves_the_job_as_cancelled()
+    public async Task Shutdown_off_the_ui_thread_still_saves_the_job_as_cancelled()
     {
-        // In exit() the hook runs as a new managed thread, so AwAUI posts its State writes to the stopped run loop.
+        // Off the UI thread AwAUI only posts State writes, here to a run loop that never runs again.
         AwAUI.UI.Reactive.CurrentThreadDispatcher = new StoppedUiDispatcher();
         try
         {
@@ -379,7 +379,7 @@ public class JobEngineTests
     [Fact]
     public void Shutdown_runs_once()
     {
-        // Closing the window runs it from OnExit, then again from the native exit hook.
+        // OnExit and the macOS terminate hook both call it; whichever comes second must do nothing.
         var (s, runner, config) = Create();
         runner.Hold = true;
         Assert.True(s.RunJob("check", "Repository Check", "r1"));

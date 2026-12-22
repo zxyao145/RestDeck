@@ -2,7 +2,7 @@
   <!-- RestDeck desktop console: AwAUI + AwA.Arc + Tailwind v4 + Lucide -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>RestDeck</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -31,9 +31,6 @@
     <PackageReference Include="AwAUI.Tailwind" Version="$(AwAUIVersion)" />
     <PackageReference Include="AwAUI.Icons.Lucide" Version="$(AwAUIVersion)" />
     <PackageReference Include="AwAUI.DevTools" Version="$(AwAUIVersion)" />
-    <!-- AwAUI.Markup's .awaui source generator targets Roslyn 5.12 (the .NET 11 SDK compiler);
-         this package lets the .NET 10 SDK build with that compiler. -->
-    <PackageReference Include="Microsoft.Net.Compilers.Toolset" Version="5.12.0" PrivateAssets="all" />
     <PackageReference Include="AwAUI.Desktop.Windows" Version="$(AwAUIVersion)"
                       Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('win'))" />
     <PackageReference Include="AwAUI.Desktop.macOS" Version="$(AwAUIVersion)"

@@ -31,7 +31,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       # 找不到 restic 时 ResticRunnerTests / EndToEndTests / QuitHookTests 会跳过，这里装固定版本让它们真正执行
       - name: Install restic
@@ -74,7 +74,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
 
       - name: Install awaui CLI
         run: dotnet tool install awaui.cli --version "$AWAUI_CLI_VERSION" --tool-path .tools

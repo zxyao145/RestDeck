@@ -136,7 +136,7 @@ public sealed partial class AppStore
     }
 
     /// <summary>
-    /// For app exit, from OnExit or the native exit hook: drops the queue, stops the running job (SIGINT) and waits up to
+    /// For app exit, from OnExit or the macOS terminate hook: drops the queue, stops the running job (SIGINT) and waits up to
     /// 10 s for its restic process to exit, then records the job as Cancelled and saves the history. It cannot wait for the
     /// job's own finish, which is posted to the UI thread. Runs once; later calls do nothing. Never throws.
     /// </summary>
@@ -159,7 +159,7 @@ public sealed partial class AppStore
             run.LastCall?.Wait(ShutdownWait);
         }
         catch (Exception) { } // restic's outcome no longer changes what is recorded
-        // From the exit hook, State writes are only posted (see NativeExitHook): save the list built here, not Tasks.
+        // Off the UI thread, State writes are only posted: save the list built here, not Tasks.
         var tasks = Tasks.Peek().Select(t => t.Id == run.TaskId
             ? t with { Status = JobStatus.Cancelled, Duration = Fmt.Duration(_now() - run.StartedAt) }
             : t).ToArray();
